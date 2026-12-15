@@ -1,6 +1,9 @@
-.PHONY: models init-env up up-core up-data up-agents up-obs stop down status verify test test3 test-unit check sync-shared check-shared dashboard
+.PHONY: seed models init-env up up-core up-data up-agents up-obs stop down status verify test test3 test-unit check sync-shared check-shared dashboard
 
 COMPOSE := docker compose -p vin-day28
+
+seed:
+	@sh data/scripts/seed.sh
 
 init-env:
 	@bash scripts/init-env.sh
@@ -11,6 +14,7 @@ models:
 up: init-env models
 	@echo "[make up] Starting core profile..."
 	$(COMPOSE) --profile core up -d --wait
+	@sh data/scripts/seed.sh
 	@bash scripts/provision-litellm-keys.sh || true
 	@echo "[make up] Starting full stack..."
 	$(COMPOSE) --profile all up -d --build --wait

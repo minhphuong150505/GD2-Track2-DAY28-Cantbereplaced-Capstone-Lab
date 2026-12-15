@@ -92,17 +92,19 @@ services:
       retries: 15
 
   minio:
-    image: bitnamilegacy/minio:2025.4.22-debian-12-r1
+    image: rustfs/rustfs:1.0.7
     profiles: ["core", "data", "all"]
-    command: ["minio", "server", "/bitnami/minio/data", "--console-address", ":9001"]
     environment:
-      MINIO_ROOT_USER: minioadmin
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+      RUSTFS_ACCESS_KEY: minioadmin
+      RUSTFS_SECRET_KEY: ${MINIO_ROOT_PASSWORD}
+      RUSTFS_ADDRESS: ":9000"
+      RUSTFS_CONSOLE_ADDRESS: ":9001"
+      RUSTFS_CONSOLE_ENABLE: "true"
     ports:
       - "127.0.0.1:28103:9000"
       - "127.0.0.1:28104:9001"
     volumes:
-      - minio_data:/bitnami/minio/data
+      - minio_data:/data
     networks:
       - core-net
       - obs-net
@@ -112,24 +114,6 @@ services:
       interval: 10s
       timeout: 5s
       retries: 10
-
-  minio-init:
-    image: bitnamilegacy/minio-client:2025.4.16-debian-12-r1
-    profiles: ["core", "data", "observability", "all"]
-    entrypoint: ["/bin/sh", "-c"]
-    command:
-      - |
-        mc alias set local http://minio:9000 minioadmin "$$MINIO_ROOT_PASSWORD" &&
-        mc mb --ignore-existing local/lake local/artifacts local/langfuse
-    environment:
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
-    networks:
-      - core-net
-    mem_limit: 128m
-    restart: "no"
-    depends_on:
-      minio:
-        condition: service_healthy
 
   qdrant:
     image: qdrant/qdrant:v1.20.3
@@ -364,8 +348,6 @@ services:
         condition: service_healthy
       minio:
         condition: service_healthy
-      minio-init:
-        condition: service_completed_successfully
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=4).status == 200 else 1)"]
       interval: 10s
@@ -612,8 +594,6 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
-      minio-init:
-        condition: service_completed_successfully
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/api/public/health >/dev/null || exit 1"]
       interval: 15s
@@ -652,8 +632,6 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
-      minio-init:
-        condition: service_completed_successfully
 
   prometheus:
     image: prom/prometheus:v3.5.0
