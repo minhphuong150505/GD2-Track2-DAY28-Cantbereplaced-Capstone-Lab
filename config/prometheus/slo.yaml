@@ -1,0 +1,70 @@
+groups:
+  - name: day28-slo-recording
+    rules:
+      # Tỷ lệ chat thành công 1 giờ: done + approval_required là thành công, error là thất bại
+      - record: day28:chat_total:increase1h
+        expr: sum(increase(day28_agent_chats_total[1h]))
+      - record: day28:chat_success:increase1h
+        expr: sum(increase(day28_agent_chats_total{outcome=~"done|approval_required"}[1h]))
+      - record: day28:availability_1h
+        expr: day28:chat_success:increase1h / day28:chat_total:increase1h
+      # p95 độ trễ chat 5 phút
+      - record: day28:latency_p95_5m
+        expr: histogram_quantile(0.95, sum by (le) (rate(day28_agent_chat_seconds_bucket[5m])))
+      - record: day28:chat_count:increase5m
+        expr: sum(increase(day28_agent_chat_seconds_count[5m]))
+      # p95 độ trễ LiteLLM (để so với agent)
+      - record: day28:litellm_latency_p95_5m
+        expr: histogram_quantile(0.95, sum by (le) (rate(litellm_request_total_latency_metric_bucket[5m])))
+
+  - name: day28-slo-alerts
+    rules:
+      - alert: AgentAvailabilityLow
+        expr: day28:availability_1h < 0.99 and day28:chat_total:increase1h >= 10
+        for: 2m
+        labels: {severity: page}
+        annotations:
+          summary: "Tỷ lệ chat thành công 1h dưới 99%"
+          description: "availability_1h = {{ $value | humanizePercentage }} (có >= 10 chat trong giờ)."
+
+      - alert: AgentLatencyP95High
+        expr: day28:latency_p95_5m > 20 and day28:chat_count:increase5m >= 5
+        for: 2m
+        labels: {severity: warn}
+        annotations:
+          summary: "p95 độ trễ chat > 20s"
+          description: "p95 5 phút = {{ $value | humanizeDuration }} (có >= 5 chat)."
+
+      # Nhịp tim của Airflow: bước bronze chạy mỗi phút. Không có lần "ok" nào trong 15 phút -> pipeline đứng.
+      # KHÔNG dùng "thời gian từ lần publish cuối": Gold chỉ đổi khi nguồn đổi, hệ nhàn rỗi sẽ báo sai.
+      - alert: PipelineStalled
+        expr: (sum(increase(day28_pipeline_steps_total{step="bronze",outcome="ok"}[15m])) or vector(0)) == 0
+        for: 1m
+        labels: {severity: page}
+        annotations:
+          summary: "Pipeline không chạy bước bronze thành công trong 15 phút"
+          description: "Airflow không còn gọi pipeline, hoặc pipeline đã tắt."
+
+      - alert: PipelineErrors
+        expr: sum(increase(day28_pipeline_steps_total{outcome=~"error|failed|contract_violation"}[10m])) > 0
+        for: 0m
+        labels: {severity: warn}
+        annotations:
+          summary: "Có bước pipeline lỗi hoặc vi phạm contract trong 10 phút"
+          description: "{{ $value }} lần lỗi/vi phạm (Gold giữ nguyên nếu contract fail)."
+
+      - alert: ScrapeDown
+        expr: up == 0
+        for: 1m
+        labels: {severity: page}
+        annotations:
+          summary: "Target {{ $labels.job }} không scrape được"
+          description: "{{ $labels.instance }} up == 0 trong 1 phút."
+
+      - alert: ToolDeniedBurst
+        expr: sum(increase(day28_agent_tool_denied_total[10m])) > 20
+        for: 0m
+        labels: {severity: info}
+        annotations:
+          summary: "Nhiều lần công cụ bị từ chối quyền trong 10 phút"
+          description: "{{ $value }} lần bị từ chối (có thể là thăm dò quyền)."
