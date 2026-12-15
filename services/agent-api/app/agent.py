@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 from typing import Any
 
@@ -232,7 +233,7 @@ class LangGraphAgentEngine:
                 )
                 cfg["callbacks"] = [handler]
             except Exception:
-                pass
+                logging.getLogger(__name__).warning("Langfuse CallbackHandler không khởi tạo được; chat vẫn chạy nhưng không có trace", exc_info=True)
         return cfg
 
     def _extract_result(self, graph: Any, config: dict[str, Any], raw: dict[str, Any]) -> dict[str, Any]:
