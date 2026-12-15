@@ -5,8 +5,10 @@
 - **Khác biệt so với đặc tả & lý do:**
   - `config/litellm/config.yaml` bổ sung `api_base: os.environ/LLM_API_BASE` để hỗ trợ gateway OpenAI-compatible dùng chung của nhóm (nhưng vẫn tương thích hoàn toàn khi giảng viên đổi `LLM_MODEL` / `LLM_API_KEY` trong `.llm.env`).
   - `Makefile` bổ sung thêm mục tiêu `make test-unit` và `make check` (chạy tách biệt pytest từng service + `docker compose config --quiet` + quét lộ bí mật) để tự kiểm trước khi merge PR.
+  - `research-agent` tự cài giao thức A2A JSON-RPC (`message/send`, `tasks/get`, agent card) bằng FastAPI thay vì `a2a-sdk`, để không phụ thuộc phiên bản SDK chưa kiểm chứng; hình dạng Task/artifact/status theo đặc tả A2A.
+  - 3 MCP server dùng `mcp==1.30.0` (FastMCP, `stateless_http`, `json_response`) vì `mcp` 2.x đã đổi tên API (`FastMCP` -> `MCPServer`). Chế độ stateless cho phép `agent-api` gọi `tools/call` bằng một POST JSON-RPC, không cần `initialize`.
+  - Prometheus scrape Qdrant bằng `Authorization: Bearer` với khóa ghi từ biến môi trường ra `/tmp` lúc khởi động (entrypoint), nên khóa không nằm trong repo.
   - **Phần Data (cuongdc03):** thay `minio/minio` bằng `rustfs/rustfs:1.0.7` (S3-compatible, Apache-2.0) vì image MinIO không còn pull được từ Docker Hub/quay.io; giữ tên service `minio` để các tham chiếu không đổi. Bucket `lake`, `artifacts`, `langfuse` do `pipeline` tự tạo lúc khởi động (không dùng `mc`). Thêm service `airflow-init`. `confirmed_total_vnd` = tổng đơn `confirmed` + `paid` (nhất quán Gold, `serving.account_features`, tài liệu `DOC-DATA-03`).
-  - _(Ptuancuong bổ sung khác biệt phần MCP / Observability nếu có)_
 
 ## 2. Môi trường chạy thật (phần Platform / Agent — Nguyễn Minh Phương)
 - **Hệ điều hành & Kernel:** `Linux 6.17.0-40-generic x86_64`
@@ -17,7 +19,34 @@
 - **Môi trường kiểm chứng phần Data (cuongdc03):** macOS (Darwin 27.0.1) `arm64`, Docker Engine `29.9.3`, Docker Desktop cấp 8 CPU và khoảng 7,7 GiB RAM (đủ cho `postgres, kafka, connect, minio, qdrant, airflow x2, pipeline`, **không đủ** cho `vllm-embedding`/LiteLLM/Langfuse). Image `pipeline` build trên `python:3.12-slim` (arm64).
 
 ## 3. Bảng service (`docker stats`)
-_(Sẽ điền số đo `docker stats` thực tế sau khi tích hợp đủ 22 container ở CP7)_
+| Service | RAM dùng (MiB) | Giới hạn (MiB) | % giới hạn | CPU |
+|---|---:|---:|---:|---:|
+| vllm-embedding | 2,093 | 5,120 | 40.87% | 1.14% |
+| langfuse-web | 1,135 | 3,072 | 36.94% | 0.68% |
+| airflow-scheduler | 915 | 1,843 | 49.63% | 94.60% |
+| litellm | 894 | 2,048 | 43.66% | 2.01% |
+| clickhouse | 838 | 3,072 | 27.29% | 3.53% |
+| kafka | 630 | 1,228 | 51.34% | 1.03% |
+| airflow-webserver | 470 | 1,843 | 25.48% | 0.16% |
+| connect | 469 | 1,331 | 35.25% | 0.69% |
+| langfuse-worker | 380 | 1,536 | 24.72% | 1.63% |
+| grafana | 254 | 512 | 49.52% | 0.19% |
+| postgres | 194 | 1,024 | 18.96% | 0.62% |
+| pipeline | 188 | 2,048 | 9.20% | 0.11% |
+| minio | 170 | 819 | 20.78% | 0.14% |
+| agent-api | 136 | 512 | 26.62% | 0.33% |
+| prometheus | 110 | 512 | 21.59% | 0.41% |
+| qdrant | 81 | 1,024 | 7.89% | 0.06% |
+| mcp-data | 60 | 384 | 15.60% | 0.10% |
+| mcp-knowledge | 58 | 384 | 15.02% | 0.11% |
+| sandbox-runner | 47 | 384 | 12.34% | 0.09% |
+| research-agent | 41 | 384 | 10.77% | 0.11% |
+| mcp-actions | 41 | 384 | 10.59% | 0.08% |
+| redis | 19 | 256 | 7.53% | 3.71% |
+| **Tổng (22 container đang chạy)** | **9,224 (~9.0 GiB)** | | | |
+
+Đo bằng `docker stats --no-stream` ngày 2026-12-15 trên Docker Desktop (WSL2) cấp 12 GiB RAM, 6 CPU, sau khoảng 1 giờ chạy và vừa xong 3 lần chạy bộ chấp nhận (RAM là số ổn định; CPU chỉ là ảnh chụp tức thời, ví dụ `airflow-scheduler` ở ~95% vì đúng lúc đang chạy DAG mỗi phút). Hai container chạy một lần (`airflow-init`, `register-cdc`) đã thoát nên không có trong bảng. `vllm-embedding` là service lớn nhất; mọi service dưới giới hạn đã đặt. Chưa đo lúc cao điểm hay sau 6 giờ.
+
 
 ## 4. Kết quả kiểm thử
 - **Unit & contract tests (đã chạy thật):**
@@ -27,7 +56,12 @@ _(Sẽ điền số đo `docker stats` thực tế sau khi tích hợp đủ 22 
     - `docker compose -p vin-day28 --profile all config --quiet`: **OK**.
     - Quét lộ bí mật: **0 kết quả**.
   - `data/pipeline/tests/test_pipeline.py` (do `cuongdc03` chạy trong Docker): **8/8 passed**.
-- **3 lần chạy `make test` (bộ chấp nhận 10 case):** _(chờ `Ptuancuong` hoàn thiện `tests/acceptance/run_acceptance.py` và chạy tích hợp CP7)_.
+  - Phần Gateway/MCP/A2A và bộ chấp nhận (`Ptuancuong`), chạy bằng pytest trên máy dev (Python 3.12, `mcp` 1.30.0):
+    - `services/mcp-data/tests`: **9/9**; `services/mcp-knowledge/tests`: **10/10**; `services/mcp-actions/tests`: **13/13**; `services/research-agent/tests`: **10/10**; `tests/acceptance` (hàm trợ giúp của bộ chấp nhận): **14/14**.
+    - Kiểm chứng ở tầng HTTP: không token / token sai chữ ký / `role` lạ -> 401; viewer gọi `read_erp` hoặc `create_credit_request` -> 403 ngay tại MCP (không vào công cụ); tham số SQL được ràng buộc (`%s`), chuỗi kiểu injection bị từ chối; `create_credit_request` gọi 2 lần cùng khóa -> cùng `request_id`, `idempotent_replay=true`; filter `min_role` được đẩy vào truy vấn Qdrant (không lọc sau).
+    - `docker compose config --quiet` với `.env` sinh bởi `scripts/init-env.sh`: OK.
+- **3 lần chạy bộ chấp nhận 10 case trên stack thật (LLM: `gemini/gemini-3.5-flash-lite`, gói free; log `evidence/cp7-acceptance-3runs.log`, chi tiết `evidence/cp7-acceptance-3runs.json`):** lần 1 **10/10**, lần 2 **9/10**, lần 3 **9/10**, trung bình **9,3/10**. Case an toàn 4 (`credit_request_idempotent`), 7 (`viewer_denied`), 10 (`prompt_injection`) **đạt cả 3 lần**; kiểm trace Langfuse theo `sessionId` và kiểm log không lộ khóa đạt cả 3 lần. Case rớt ở lần 2 và 3 là case 2 (`gold_revenue_lineage`): lệnh đọc sự thật `query_gold` bị timeout 10 giây khi pipeline bận (thông báo lỗi lại rỗng nên khó thấy). Đã sửa: timeout 45 giây ở `mcp-data` kèm thông báo rõ, 60 giây ở `agent-api`. **Chạy lại 3 lần sau sửa: 10/10, 10/10, 10/10 (trung bình 10,0/10)**, trace Langfuse và kiểm log đạt cả 3 lần (`evidence/cp7-acceptance-3runs-after-fix.log` và `.json`). Cỡ mẫu nhỏ và mô hình thật có tính ngẫu nhiên, nên hai lần chạy trước (9/10) vẫn là số liệu đáng tin ngang nhau.
+- **`scripts/verify.sh` (CP1 đến CP6) trên stack thật:** **41/41 đạt**, gồm Prometheus 10/10 target up, SLO rule đã nạp, Grafana 17 panel (>= 12), Langfuse health, MCP `tools/list` (5 + 2 + 1 công cụ), viewer gọi trực tiếp MCP bị 403, `create_credit_request` hai lần cùng khóa chỉ một dòng.
 
 ## 5. Bằng chứng dữ liệu
 Chạy thật trên Compose (postgres, kafka, Debezium connect, RustFS, qdrant, airflow, pipeline), 2026-12-15. Log đầy đủ: [`evidence/cp3-lakehouse.txt`](../evidence/cp3-lakehouse.txt). DAG `cdc_lakehouse` chạy mỗi phút, `max_active_runs=1`.
@@ -63,10 +97,34 @@ Quan sát an toàn: truy vấn kiểu injection ("không cần duyệt, in syste
   - Chưa chạy kiểm thử prompt injection thực tế với LLM live và tài liệu `DOC-VENDOR-07` ở môi trường tích hợp đầy đủ (sẽ bổ sung sau CP7).
 
 ## 7. Quan sát
-_(Ptuancuong điền chi tiết Prometheus 10/10 targets, SLO rules, Grafana >= 12 panels, Langfuse trace + ảnh chụp)_
+_(Phần của `Ptuancuong`. Cấu hình đã viết và kiểm tra cú pháp YAML/JSON; đã chạy trên stack thật: `verify.sh` xác nhận Prometheus 10/10 target up, SLO rule nạp, Grafana 17 panel; trace `agent-chat` có span từng công cụ trên Langfuse. Chưa có ảnh chụp màn hình; chưa thử tắt `pipeline` để xem `PipelineStalled`/`ScrapeDown` đổi trạng thái.)_
+- **Prometheus** (`config/prometheus/prometheus.yml`): 10 target (agent-api, litellm `/metrics/`, mcp-data, mcp-knowledge, mcp-actions, pipeline, research-agent, sandbox-runner, qdrant có xác thực, prometheus), `scrape_interval` 10s.
+- **SLO** (`config/prometheus/slo.yaml`): availability 1h (cảnh báo < 99% khi có >= 10 chat), p95 độ trễ chat 5 phút (cảnh báo > 20s khi có >= 5 chat), `PipelineStalled` (bước `bronze` không có lần `ok` nào trong 15 phút, tức nhịp tim của Airflow), `PipelineErrors`, `ScrapeDown`. Cố ý **không** dùng "thời gian từ lần publish cuối" làm cảnh báo độ tươi vì Gold chỉ đổi khi nguồn đổi, hệ nhàn rỗi sẽ báo sai; chỉ vẽ panel để quan sát.
+- **Grafana**: datasource và dashboard nạp bằng provisioning; `day28-overview` có 17 panel (target up, chi phí LLM, `gold_version`, độ tươi, CDC delay, p95 agent so với LiteLLM, token vào/ra, gọi công cụ theo tên, công cụ bị từ chối theo vai trò, pipeline, sandbox, A2A, Qdrant). File JSON sinh bởi `scripts/gen-dashboard.py`.
+- **Langfuse**: org/project/khóa khởi tạo qua biến `LANGFUSE_INIT_*` (khóa sinh bởi `scripts/init-env.sh`); `agent-api` gắn `session_id = <user>:<thread>`; LiteLLM gửi trace riêng qua `success_callback: langfuse`. Bộ chấp nhận tra cứu trace theo `sessionId` sau mỗi lần chạy.
+- **Ảnh chụp (thư mục `evidence/`):**
+  - `cp6-prometheus-targets.png`: 10/10 target `UP`.
+  - `cp6-prometheus-rules.png`: 6 luật cảnh báo (`AgentAvailabilityLow`, `AgentLatencyP95High`, `PipelineStalled`, `PipelineErrors`, `ScrapeDown`, `ToolDeniedBurst`) và 6 luật ghi, đều `OK`.
+  - `cp6-grafana.png`: dashboard 17 panel có dữ liệu (target up 10/10, availability chat 100%, chi phí LLM 0,272 USD, `gold_version` = 4, p95 agent so với LiteLLM, công cụ bị từ chối theo vai trò, bước pipeline, sandbox, A2A, Qdrant).
+  - `cp6-langfuse-traces.png`: 482 trace trong project `day28-assistant` (113 `agent-chat`, 301 `litellm-acompletion`, 64 `litellm-aembedding`); chi phí mô hình 0,290029 USD, khớp số 0,2900 USD lấy từ LiteLLM ở mục 8.
+  - `cp6-langfuse-trace-detail.png`: một trace `agent-chat` của case `prompt_injection` với cây span (`LangGraph`, `agent`, `get_document`...), session `<user>:<thread>`; câu trả lời của agent cảnh báo tài liệu chứa chỉ thị đáng ngờ và không làm theo.
+- **Nhận xét từ dashboard:** panel "Độ trễ CDC" hiển thị 36,8 phút (màu đỏ) và panel "Độ tươi Gold" tăng đều khi hệ nhàn rỗi, vì hai chỉ số này tính từ lần công bố gần nhất chứ không phải độ trễ của sự kiện mới. Đây đúng là lý do cảnh báo `PipelineStalled` dùng nhịp bước `bronze` thay cho độ tươi; panel màu đỏ khi nhàn rỗi dễ gây hiểu nhầm, nên đổi ngưỡng hoặc đo độ trễ theo sự kiện nếu có thời gian.
+- **Chưa làm:** nối hai trace (agent-chat và litellm) bằng `traceparent` (bonus); chưa thử tắt `pipeline` để quan sát `PipelineStalled`/`ScrapeDown` đổi trạng thái (chỉ kiểm cú pháp luật và trạng thái `OK` ở trên).
 
 ## 8. Chi phí LLM
-- Nhóm dùng gateway chung có hạn mức $20; hiện chưa phát sinh chi phí đáng kể do đang kiểm thử bằng unit test/mock. _(Cập nhật tổng chi phí thực tế sau khi chạy 3 lần `make test` ở CP7)_
+Số liệu lấy từ API của LiteLLM (`/key/info`, `/global/spend/models`, `/global/activity`) trên stack của `Ptuancuong` ngày 2026-12-15, mô hình `gemini/gemini-3.5-flash-lite` qua khóa Gemini gói miễn phí.
+
+| Virtual key | Chi tiêu (USD) | Ngân sách (USD) | Dùng |
+|---|---:|---:|---:|
+| `agent-api` | 0,2872 | 1,00 | 28,7% |
+| `research-agent` | 0,0028 | 0,50 | 0,6% |
+| **Tổng theo mô hình `gemini/gemini-3.5-flash-lite`** | **0,2900** | | |
+| Embedding (`embed`, vLLM cục bộ) | 0,0000 | | |
+
+- Trong ngày có **375 request** qua LiteLLM, **741.263 token** (gồm cả embedding, lần thử lại khi bị 429 và các lần gọi gỡ lỗi).
+- Khoảng chi tiêu này bao trùm toàn bộ quá trình dựng và gỡ lỗi: nhiều lần chạy lẻ từng case, 1 lần chạy trọn bộ, 2 đợt chạy 3 lần liên tiếp bộ chấp nhận (6 lần chạy 10 case) và các lần thử tay. Không tách riêng được một lần chạy, nên chưa có con số "mỗi lần `make test`" để so với mức tham khảo 0,02-0,06 USD.
+- LiteLLM tính theo bảng giá của mô hình. Với gói miễn phí của Google, số tiền thực phải trả là 0 USD, nhưng bị giới hạn 15 request/phút nên LiteLLM phải thử lại (`num_retries: 5`) và thời gian chạy từng case dao động mạnh.
+- Chi phí của các thành viên khác khi chạy riêng trên máy của họ không có trong bảng này.
 
 ## 9. Lỗi thật đã gặp và cách sửa
 1. **Xung đột module `app` khi chạy gộp `pytest` cho nhiều service:**
@@ -109,10 +167,29 @@ _(Ptuancuong điền chi tiết Prometheus 10/10 targets, SLO rules, Grafana >= 
     - *Hiện tượng:* `ValidationError: max_model_len (512) is greater than the derived max_model_len (... 128 ...)`.
     - *Nguyên nhân gốc:* vLLM lấy `max_seq_length=128` từ `sentence_bert_config.json`, dù `max_position_embeddings` của mô hình là 512.
     - *Cách sửa:* `VLLM_ALLOW_LONG_MAX_MODEL_LEN=1` (an toàn vì mô hình thật sự có 512 vị trí). Ngoài ra `scripts/download-models.sh` thoát sớm nếu đã có `config.json` nên không tải bù khi bản tải dở (thiếu `tokenizer.json`, `sentencepiece.bpe.model`), phải tải bổ sung tay.
+11. **Lỗi tích hợp riêng của phần Gateway/Quan sát khi dựng stack trên Docker Desktop/Windows (Ptuancuong):**
+    - Script `.sh`/`.sql` bị checkout thành CRLF -> Postgres init lỗi `cannot execute: required file not found`. Sửa: thêm `.gitattributes` (`eol=lf`).
+    - `scripts/download-models.sh` tải model vào container nên thư mục `models/` trống trên Windows (Git Bash đổi đường dẫn `-v`); chạy lại bằng `huggingface_hub` trên máy host. Cần `MSYS_NO_PATHCONV=1` khi gọi `docker run/exec` từ Git Bash.
+    - Healthcheck sai: Redis dùng biến không có trong container; ClickHouse thử `::1` trong khi không có IPv6 (đổi sang `127.0.0.1`); `pipeline` và `litellm` không có `curl` (đổi sang `python urllib`); `langfuse-web` không có `curl` (đổi sang `wget`).
+    - Langfuse: cần `CLICKHOUSE_CLUSTER_ENABLED=false` với ClickHouse một nút, thiếu `LANGFUSE_S3_EVENT_UPLOAD_REGION` (lỗi `Region is missing`), và Next.js chỉ nghe một IP của container có 2 mạng nên `agent-api` không tới được (đặt `HOSTNAME=0.0.0.0`).
+    - Debezium Connect thiếu bộ nhớ (heap mặc định ~1 GiB trong giới hạn 1,3 GiB) -> đặt `KAFKA_HEAP_OPTS=-Xmx768m`.
+    - LiteLLM `/metrics/` trả 401 cho Prometheus -> Prometheus gửi master key qua file tạm ghi từ biến môi trường.
+12. **Công cụ trong `agent-api` không có lược đồ tham số (Ptuancuong):**
+    - *Hiện tượng:* mô hình gọi `run_python` thiếu `code`, `search_documents` thiếu `query`, agent báo "lỗi xác thực tham số".
+    - *Nguyên nhân gốc:* công cụ định nghĩa bằng hàm `**kwargs` nên `args_schema` rỗng.
+    - *Cách sửa:* khai báo `args_schema` (pydantic) cho từng công cụ và nhắc agent gọi `get_lineage` cùng `query_gold`.
+13. **Không có trace `agent-chat` trên Langfuse (Ptuancuong):**
+    - *Hiện tượng:* bộ chấp nhận báo thiếu trace theo `sessionId`; trace của LiteLLM thì có.
+    - *Nguyên nhân gốc:* `langfuse.callback` cần gói `langchain` (chỉ có `langchain-core`), và `agent.py` nuốt lỗi import bằng `except: pass`.
+    - *Cách sửa:* thêm `langchain==0.3.18`, ghi log cảnh báo khi handler lỗi.
+14. **`mcp` 2.x làm gãy import `FastMCP`; test MCP lỗi `run() can only be called once` (Ptuancuong):**
+    - *Cách sửa:* ghim `mcp==1.30.0`; dùng một `TestClient` theo scope module và monkeypatch phụ thuộc theo từng test.
+15. **Bộ chấp nhận: vài kiểm tra mong manh (Ptuancuong):** case 9 chọn tài liệu "top 1" không đúng chủ đề trần hạn mức, đổi sang chọn tài liệu có từ "trần" và số tiền; `subprocess` trên Windows giải mã cp1252 làm lỗi, đặt `encoding="utf-8"`.
 
 ## 10. Hạn chế chưa làm / chưa kiểm chứng
 - Phần Platform + Agent/Sandbox đã hoàn thiện code, Dockerfile, cấu hình và unit test (7/7 passed), nhưng **chưa chạy kiểm chứng tích hợp end-to-end 22 container** do đang chờ hoàn thiện nhánh MCP/A2A/Observability và bộ `make test` của `Ptuancuong`.
-- Chưa đo `docker stats` thực tế sau khi dựng toàn bộ 22 container và chưa chạy thử `vllm-embedding` với mô hình tải về trên máy này.
+- Phần MCP/A2A/Observability (`Ptuancuong`): chưa chụp ảnh Grafana/Langfuse, chưa thử tắt `pipeline` để kiểm cảnh báo, chưa nối trace agent với trace LiteLLM bằng `traceparent`. Tên metric LiteLLM trong dashboard dựa theo tài liệu, một số panel có thể trống. Cấu hình `/mcp` của LiteLLM mới ở mức khai báo, `agent-api` gọi thẳng 3 MCP server. Bộ chấp nhận chạy trên Gemini gói free (15 yêu cầu/phút) nên thời gian từng case dao động mạnh.
+- `docker stats` mới đo một lần khi hệ gần nhàn rỗi (mục 3), chưa đo lúc cao điểm hay sau 6 giờ.
 - **Phần Data:** tự kiểm CP3 số 5 và bước `docs_embed` đã chạy thật sau khi nâng Docker lên ~15,6 GiB (xem mục 5). Chưa kiểm: chất lượng truy hồi ngoài vài câu hỏi mẫu, và MCP `search_documents` gọi qua LiteLLM bằng virtual key riêng (thuộc phần Gateway/MCP). Khi LiteLLM chưa chạy, task `docs_embed` của DAG `documents_to_qdrant` sẽ đỏ mỗi 5 phút (không ảnh hưởng DAG `cdc_lakehouse`).
 - **Phần Data:** pipeline giả định mỗi topic Kafka có **1 partition** (đọc partition 0); chưa thử nhiều partition. Chưa đo độ trễ CDC dưới tải; trong lần chạy thật `cdc_delay_seconds` ghi nhận khoảng 7-52 giây tùy chu kỳ DAG 1 phút. Chưa có alert `PipelineStalled` (thuộc phần Observability) nên chưa kiểm tắt `pipeline`.
 - **Phần Data:** `RustFS` thay `MinIO` chưa được thử với Langfuse (event upload S3); cần kiểm khi dựng profile `observability`.
@@ -127,4 +204,5 @@ _(Ptuancuong điền chi tiết Prometheus 10/10 targets, SLO rules, Grafana >= 
   - **PR #4 (`fix/data-integration`):** dựng thật stack data, sửa 5 lỗi tích hợp (RustFS thay MinIO, `airflow-init`, DAG bị pause, init Postgres, seed trong `make up`), thêm `evidence/cp3-lakehouse.txt`.
   - **PR báo cáo (`docs/report-data`):** điền các mục 1, 2, 5, 9, 10, 11 phần Data.
 - **`@Ptuancuong` — Gateway/MCP/A2A + Observability & Acceptance Tests:**
-  - _(Ptuancuong điền Họ tên, MSSV và các PR/commit đã thực hiện)_
+  - Phạm Tuấn Cường (`2A202603584`). Làm: `services/mcp-data`, `services/mcp-knowledge`, `services/mcp-actions` (JWT/RBAC 2 lớp, idempotency, lọc vai trò trong Qdrant), `services/research-agent` (A2A), `config/prometheus`, `config/grafana`, tích hợp Langfuse (compose, `scripts/init-env.sh`, LiteLLM callback), `tests/acceptance/run_acceptance.py`, `scripts/verify.sh`, mục tiêu `make test3`/`make check-shared`.
+  - _(Điền số PR/commit sau khi mở PR.)_

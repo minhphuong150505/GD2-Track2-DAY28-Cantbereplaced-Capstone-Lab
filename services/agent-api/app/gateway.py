@@ -82,7 +82,7 @@ class HttpToolGateway:
             "method": "tools/call",
             "params": {"name": tool, "arguments": args},
         }
-        with httpx.Client(timeout=30.0) as client:
+        with httpx.Client(timeout=60.0) as client:
             resp = client.post(
                 url,
                 json=rpc_body,

@@ -45,6 +45,19 @@ EOF
   echo "[init-env] Created $ENV_FILE."
 fi
 
+# Bổ sung biến mới vào .env cũ (idempotent, không đụng giá trị đã có)
+ensure_var() {
+  local name="$1" value="$2"
+  if ! grep -q "^${name}=" "$ENV_FILE"; then
+    echo "${name}=${value}" >> "$ENV_FILE"
+    echo "[init-env] Added missing ${name} to $ENV_FILE."
+  fi
+}
+ensure_var LANGFUSE_PUBLIC_KEY "pk-lf-$(gen_secret)"
+ensure_var LANGFUSE_SECRET_KEY "sk-lf-$(gen_secret)"
+ensure_var LANGFUSE_ADMIN_PASSWORD "$(gen_secret)"
+ensure_var AIRFLOW_ADMIN_PASSWORD "$(gen_secret)"
+
 if [[ ! -f "$LLM_ENV_FILE" ]]; then
   echo "[init-env] Creating placeholder $LLM_ENV_FILE (chmod 600) from .llm.env.example..."
   umask 077

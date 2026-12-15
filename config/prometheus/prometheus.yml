@@ -1,0 +1,46 @@
+# 10 target: agent-api, litellm, mcp-data, mcp-knowledge, mcp-actions, pipeline, research-agent, sandbox-runner, qdrant, prometheus
+global:
+  scrape_interval: 10s
+  evaluation_interval: 10s
+
+rule_files:
+  - /etc/prometheus/slo.yaml
+
+scrape_configs:
+  - job_name: agent-api
+    static_configs: [{targets: ["agent-api:8000"]}]
+
+  - job_name: litellm
+    metrics_path: /metrics/        # dấu "/" cuối bắt buộc, thiếu sẽ bị 307
+    authorization:                 # LiteLLM v1.111 đòi khóa cho /metrics/ (không có thì 401)
+      type: Bearer
+      credentials_file: /tmp/litellm_key
+    static_configs: [{targets: ["litellm:4000"]}]
+
+  - job_name: mcp-data
+    static_configs: [{targets: ["mcp-data:8000"]}]
+
+  - job_name: mcp-knowledge
+    static_configs: [{targets: ["mcp-knowledge:8000"]}]
+
+  - job_name: mcp-actions
+    static_configs: [{targets: ["mcp-actions:8000"]}]
+
+  - job_name: pipeline
+    static_configs: [{targets: ["pipeline:8000"]}]
+
+  - job_name: research-agent
+    static_configs: [{targets: ["research-agent:8000"]}]
+
+  - job_name: sandbox-runner
+    static_configs: [{targets: ["sandbox-runner:8000"]}]
+
+  - job_name: qdrant
+    metrics_path: /metrics
+    authorization:                 # Qdrant chấp nhận "Authorization: Bearer <api-key>"
+      type: Bearer
+      credentials_file: /tmp/qdrant_api_key   # entrypoint của service ghi file này từ biến môi trường, khóa không nằm trong repo
+    static_configs: [{targets: ["qdrant:6333"]}]
+
+  - job_name: prometheus
+    static_configs: [{targets: ["localhost:9090"]}]

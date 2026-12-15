@@ -17,7 +17,14 @@ model_list:
 litellm_settings:
   drop_params: true
   callbacks: ["prometheus"]
+  success_callback: ["langfuse"]      # trace riêng `litellm-acompletion` (khóa lấy từ LANGFUSE_* trong env)
+  failure_callback: ["langfuse"]
   request_timeout: 120
+
+router_settings:
+  num_retries: 5          # gói free của nhà cung cấp hay trả 429; thử lại có chờ
+  retry_after: 15
+  allowed_fails: 20
 
 general_settings:
   master_key: os.environ/LITELLM_MASTER_KEY
