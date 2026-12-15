@@ -1,5 +1,5 @@
 """Lưu trữ: bảng Delta + file JSON trên MinIO (hoặc thư mục cục bộ khi test)."""
-import json, os
+import json, os, threading
 import pyarrow as pa
 from deltalake import DeltaTable, write_deltalake
 from . import config as C
@@ -27,6 +27,26 @@ def read(path):
     if not exists(path):
         return None
     return DeltaTable(uri(path), storage_options=opts()).to_pyarrow_table()
+
+_CACHE = {}          # path -> (version, pa.Table); bảng Delta bất biến theo version nên cache theo version là an toàn
+_CACHE_LOCK = threading.Lock()
+
+def read_cached(path):
+    """Trả (version, pa.Table), hoặc (-1, None) nếu chưa có bảng. Chỉ đọc lại dữ liệu khi version Delta đổi,
+    nên API đọc không phải kéo cả bảng từ S3 mỗi request; version trả về luôn là của đúng bảng đã trả."""
+    try:
+        dt = DeltaTable(uri(path), storage_options=opts())
+    except Exception:
+        return -1, None
+    v = dt.version()
+    with _CACHE_LOCK:
+        hit = _CACHE.get(path)
+        if hit and hit[0] == v:
+            return hit
+    t = dt.to_pyarrow_table()
+    with _CACHE_LOCK:
+        _CACHE[path] = (v, t)
+    return v, t
 
 def version(path):
     return DeltaTable(uri(path), storage_options=opts()).version() if exists(path) else -1
