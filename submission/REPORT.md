@@ -81,7 +81,7 @@ Chạy thật trên Compose (postgres, kafka, Debezium connect, RustFS, qdrant, 
 | Chaos: tắt `connect` 60 s | Ghi 9 thay đổi lúc đang tắt | Hội tụ **35-41 s** sau khi bật lại (Debezium đọc tiếp từ slot, không mất sự kiện) |
 | Chaos: tắt `kafka` 60 s | Ghi 9 thay đổi lúc đang tắt | **Bản chưa sửa: KHÔNG hội tụ** (>420 s, connector báo `RUNNING` nhưng kẹt giữ slot). **Bản có watchdog: hội tụ 176 s**, watchdog chữa đúng 1 lần (xem mục 9, lỗi 16) |
 | Chaos: tải 1500 dòng trong 1 transaction | Đổi 1500 đơn một lần | Gold/serving khớp sau **~60 s** (chu kỳ DAG), 0 lệch |
-| Độ trễ CDC (3 lần) | Sửa `credit_vnd` | Thấy trong Kafka sau **0,8-2,5 s**; Gold/serving khớp sau ~12-60 s (chu kỳ DAG mỗi phút) |
+| Độ trễ CDC (3 lần) | Sửa `credit_vnd` | Thấy trong Kafka sau **0,8-2,5 s**; Gold/serving khớp sau ~12-62 s (chu kỳ DAG mỗi phút) |
 | Toàn vẹn sau chaos | So nguồn với `serving.account_features`; đếm `(topic, offset)` ở Bronze | Lệch **0 dòng**; Bronze 4039 dòng = 4039 cặp khác nhau (không trùng); quarantine 0
 
 Hợp đồng dữ liệu: **18** kiểm tra trên Silver (accounts 8, orders 5, credit_requests 5) + **6** cho tài liệu (`data/pipeline/app/contract.yaml`). Metrics `day28_pipeline_steps_total{step,outcome}` tăng theo từng bước.
