@@ -118,12 +118,14 @@ _(Ptuancuong điền chi tiết Prometheus 10/10 targets, SLO rules, Grafana >= 
 - **Phần Data:** `RustFS` thay `MinIO` chưa được thử với Langfuse (event upload S3); cần kiểm khi dựng profile `observability`.
 
 ## 11. Đóng góp từng thành viên (khớp lịch sử git)
-- **Nguyễn Minh Phương (`2A202603997`, `@minhphuong150505`) — Platform + Agent/Sandbox + Gateway/MCP/A2A + Observability + Acceptance Tests:**
+- **Nguyễn Minh Phương (`2A202603997`, `@minhphuong150505`) — Platform + Agent & Sandbox:**
   - Phân công vai trò trong `TEAM.md` (`8b61634`).
   - **PR #2 (`feat/platform`):** Xây dựng `docker-compose.yml` (22 service, 5 network, 4 profile), `Makefile`, `config/litellm/config.yaml`, `scripts/init-env.sh`, `scripts/download-models.sh`, `scripts/provision-litellm-keys.sh`, `.llm.env.example`; review & đồng bộ tích hợp với PR #1 (`cebb849`, `f2d02c4`).
   - **PR #3 (`feat/agent-sandbox`):** Xây dựng `services/sandbox-runner` (4 unit tests) và `services/agent-api` (3 unit tests) theo TDD; hỗ trợ `LLM_API_BASE` trong LiteLLM; bổ sung `make check` (`074aa27`, `a4c90b3`, `8019468`).
-  - **CP4 + CP6 + CP7:** Xây dựng 3 MCP server (`mcp-data`, `mcp-knowledge`, `mcp-actions`), `research-agent` (A2A), cấu hình Prometheus + SLO alert rules + Grafana dashboard (>= 12 panels), và bộ test chấp nhận 10 case (`tests/acceptance/run_acceptance.py`).
+  - **Commit `86e72c4` (CP4 + CP6 + CP7, viết hộ phần Gateway/Observability):** Xây dựng 3 MCP server (`mcp-data`, `mcp-knowledge`, `mcp-actions`), `research-agent` (A2A), cấu hình Prometheus + SLO alert rules + Grafana dashboard (>= 12 panels), và bộ test chấp nhận 10 case (`tests/acceptance/run_acceptance.py`).
 - **Đỗ Cao Cường (`2A202603612`, `@cuongdc03`) — Data & Lakehouse:**
   - **PR #1 (`data/lakehouse`, `9495bdc`):** Init SQL 5 DB/roles/pgvector, generator dữ liệu xác định, Debezium connector + register script, pipeline 9 bước + contract YAML + quarantine + lineage (8 unit tests), 2 DAG Airflow.
   - **PR #4 (`fix/data-integration`):** dựng thật stack data, sửa 5 lỗi tích hợp (RustFS thay MinIO, `airflow-init`, DAG bị pause, init Postgres, seed trong `make up`), thêm `evidence/cp3-lakehouse.txt`.
   - **PR #6 (`fix/vllm-embedding`):** sửa `vllm-embedding` (`shm_size`, `max-model-len`), hoàn thiện tự kiểm 5/5 của CP3 và cập nhật báo cáo.
+- **Phạm Tuấn Cường (`2A202603584`, `@Ptuancuong`) — Gateway/MCP/A2A + Observability & Acceptance Tests:**
+  - _(Ptuancuong điền các PR/commit đã thực hiện; lưu ý code CP4/CP6/CP7 hiện trên `main` do `minhphuong150505` commit trong `86e72c4`)_
