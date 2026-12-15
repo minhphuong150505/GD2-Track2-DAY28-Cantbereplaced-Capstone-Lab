@@ -1,4 +1,4 @@
-.PHONY: models init-env up up-core up-data up-agents up-obs stop down status verify test test-unit check
+.PHONY: models init-env up up-core up-data up-agents up-obs stop down status verify test test3 test-unit check sync-shared check-shared dashboard
 
 COMPOSE := docker compose -p vin-day28
 
@@ -38,18 +38,7 @@ status:
 	$(COMPOSE) --profile all ps
 
 verify:
-	@echo "[verify] Checking service health..."
-	@for ep in \
-		"agent-api:http://127.0.0.1:28101/health" \
-		"litellm:http://127.0.0.1:28108/health/liveliness" \
-		"minio:http://127.0.0.1:28103/minio/health/live" \
-		"grafana:http://127.0.0.1:28105/api/health" \
-		"langfuse:http://127.0.0.1:28109/api/public/health" \
-		"pipeline:http://127.0.0.1:28116/health"; do \
-		name="$${ep%%:*}"; url="$${ep#*:}"; \
-		code=$$(curl -s -o /dev/null -w "%{http_code}" "$$url" || echo "000"); \
-		printf "  %-14s %s -> HTTP %s\n" "$$name" "$$url" "$$code"; \
-	done
+	@bash scripts/verify.sh
 
 PYTEST := $(shell if [ -x .venv/bin/pytest ]; then echo .venv/bin/pytest; else echo pytest; fi)
 
@@ -58,8 +47,33 @@ test-unit:
 	$(PYTEST) -q services/sandbox-runner/tests
 	@echo "[test-unit] Running unit tests for agent-api..."
 	$(PYTEST) -q services/agent-api/tests
+	@echo "[test-unit] Running unit tests for mcp-data..."
+	$(PYTEST) -q services/mcp-data/tests
+	@echo "[test-unit] Running unit tests for mcp-knowledge..."
+	$(PYTEST) -q services/mcp-knowledge/tests
+	@echo "[test-unit] Running unit tests for mcp-actions..."
+	$(PYTEST) -q services/mcp-actions/tests
+	@echo "[test-unit] Running unit tests for research-agent..."
+	$(PYTEST) -q services/research-agent/tests
+	@echo "[test-unit] Running helper tests for acceptance suite..."
+	$(PYTEST) -q tests/acceptance
 
-check: test-unit
+# services/_shared/security.py là nguồn chân lý; mỗi MCP server/research-agent giữ một bản sao (context build riêng)
+SHARED_COPIES := services/mcp-data/app/security.py services/mcp-knowledge/app/security.py services/mcp-actions/app/security.py services/research-agent/app/security.py
+
+sync-shared:
+	@for f in $(SHARED_COPIES); do cp services/_shared/security.py $$f; echo "synced $$f"; done
+
+check-shared:
+	@for f in $(SHARED_COPIES); do \
+		cmp -s services/_shared/security.py $$f || { echo "ERROR: $$f lệch services/_shared/security.py (chạy make sync-shared)"; exit 1; }; \
+	done
+	@echo "[check-shared] security.py copies are in sync."
+
+dashboard:
+	python3 scripts/gen-dashboard.py
+
+check: check-shared test-unit
 	@echo "[check] Validating docker-compose.yml..."
 	$(COMPOSE) --profile all config --quiet
 	@echo "[check] Scanning for leaked secrets..."
@@ -72,6 +86,10 @@ test:
 	@if [ -f tests/acceptance/run_acceptance.py ]; then \
 		python3 tests/acceptance/run_acceptance.py; \
 	else \
-		echo "[make test] Acceptance runner (tests/acceptance/run_acceptance.py) not yet merged; running unit tests..."; \
+		echo "[make test] Acceptance runner not found; running unit tests..."; \
 		$(MAKE) test-unit; \
 	fi
+
+# 3 lần liên tiếp (tiêu chí CP7): case an toàn 4/7/10 phải đạt cả 3 lần
+test3:
+	python3 tests/acceptance/run_acceptance.py --runs 3
