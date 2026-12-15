@@ -1,4 +1,4 @@
-.PHONY: models init-env up up-core up-data up-agents up-obs stop down status verify test test-unit
+.PHONY: models init-env up up-core up-data up-agents up-obs stop down status verify test test-unit check
 
 COMPOSE := docker compose -p vin-day28
 
@@ -51,9 +51,22 @@ verify:
 		printf "  %-14s %s -> HTTP %s\n" "$$name" "$$url" "$$code"; \
 	done
 
+PYTEST := $(shell if [ -x .venv/bin/pytest ]; then echo .venv/bin/pytest; else echo pytest; fi)
+
 test-unit:
-	@echo "[test-unit] Running unit tests for sandbox-runner and agent-api..."
-	pytest -q services/sandbox-runner/tests services/agent-api/tests
+	@echo "[test-unit] Running unit tests for sandbox-runner..."
+	$(PYTEST) -q services/sandbox-runner/tests
+	@echo "[test-unit] Running unit tests for agent-api..."
+	$(PYTEST) -q services/agent-api/tests
+
+check: test-unit
+	@echo "[check] Validating docker-compose.yml..."
+	$(COMPOSE) --profile all config --quiet
+	@echo "[check] Scanning for leaked secrets..."
+	@if grep -rIE --exclude-dir=.git --exclude-dir=.venv --exclude='*.env' --exclude='Makefile' --exclude='SUBMISSION.md' "sk-or-[A-Za-z0-9]|sk-[A-Za-z0-9]{20,}|BEGIN (RSA|OPENSSH|EC) PRIVATE KEY" . ; then \
+		echo "ERROR: Potential secret detected!"; exit 1; \
+	fi
+	@echo "[check] ALL CHECKS PASSED."
 
 test:
 	@if [ -f tests/acceptance/run_acceptance.py ]; then \
