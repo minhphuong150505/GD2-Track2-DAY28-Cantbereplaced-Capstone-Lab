@@ -118,3 +118,34 @@ def test_lineage_has_rowcount(lake):
     evs = store.list_json("lineage/")
     assert {e["eventType"] for e in evs} == {"START", "COMPLETE"}
     assert [e for e in evs if e["eventType"] == "COMPLETE"][0]["outputs"][0]["facets"]["outputStatistics"]["rowCount"] == 5
+
+
+def test_read_cached_reads_once_per_version(lake, monkeypatch):
+    """API đọc Gold chỉ kéo bảng khi version đổi; version trả về khớp bảng trả về."""
+    from app import store
+    from deltalake import DeltaTable
+    s = Src(); base(s); full(lake, s)
+    store._CACHE.clear()
+    calls = {"n": 0}
+    real = DeltaTable.to_pyarrow_table
+    def counting(self, *a, **k):
+        calls["n"] += 1
+        return real(self, *a, **k)
+    monkeypatch.setattr(DeltaTable, "to_pyarrow_table", counting)
+    v1, t1 = store.read_cached("gold/account_facts")
+    for _ in range(5):
+        v, t = store.read_cached("gold/account_facts")
+        assert v == v1 and t is t1
+    assert calls["n"] == 1
+    s.add(ev("accounts", 2, "C-1001", "u", acc(1001, 222_000_000)))
+    full(lake, s)                       # các bước pipeline tự đọc bảng; chỉ đếm phần read_cached
+    before = calls["n"]
+    v2, t2 = store.read_cached("gold/account_facts")
+    assert v2 > v1 and calls["n"] == before + 1
+    store.read_cached("gold/account_facts")
+    assert calls["n"] == before + 1
+    assert [r for r in t2.to_pylist() if r["account_id"] == "C-1001"][0]["credit_vnd"] == 222_000_000
+
+def test_read_cached_missing_table(lake):
+    from app import store
+    assert store.read_cached("gold/does_not_exist") == (-1, None)

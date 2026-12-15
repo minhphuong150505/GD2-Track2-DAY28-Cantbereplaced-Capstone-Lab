@@ -75,28 +75,29 @@ def _published_version():
 
 @app.get("/facts/{account_id}", dependencies=[Depends(auth)])
 def facts(account_id: str):
-    t = store.read("gold/account_facts")
+    v, t = store.read_cached("gold/account_facts")
     if t is None:
         raise HTTPException(404, "Gold chưa có")
     r = duckdb.execute("SELECT * FROM t WHERE account_id = ?", [account_id]).fetch_arrow_table().to_pylist()
     if not r:
         raise HTTPException(404, "không có khách hàng")
-    return {**r[0], "gold_version": store.version("gold/account_facts")}
+    return {**r[0], "gold_version": v}
 
 @app.get("/gold/region_summary", dependencies=[Depends(auth)])
 def region_summary():
-    t = store.read("gold/region_summary")
-    if t is None:
+    v, t = store.read_cached("gold/account_facts")      # version công bố = version của account_facts
+    _, rs = store.read_cached("gold/region_summary")
+    if t is None or rs is None:
         raise HTTPException(404, "Gold chưa có")
-    return {"gold_version": store.version("gold/account_facts"), "rows": t.to_pylist()}
+    return {"gold_version": v, "rows": rs.to_pylist()}
 
 @app.get("/tables", dependencies=[Depends(auth)])
 def tables():
     out = {}
     for p in ("bronze/cdc", "bronze/documents", "silver/accounts", "silver/orders", "silver/credit_requests", "silver/documents",
               "gold/account_facts", "gold/region_summary", "quarantine/bronze"):
-        t = store.read(p)
-        out[p] = {"version": store.version(p), "rows": t.num_rows if t is not None else 0}
+        v, t = store.read_cached(p)
+        out[p] = {"version": v, "rows": t.num_rows if t is not None else 0}
     return out
 
 @app.get("/lineage/events", dependencies=[Depends(auth)])
