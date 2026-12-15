@@ -91,13 +91,17 @@ services:
       timeout: 10s
       retries: 15
 
+  # Docker Hub/quay.io không còn phát hành minio/minio -> dùng RustFS (S3-compatible, Apache-2.0).
+  # Tên service giữ là `minio` để mọi tham chiếu (langfuse, pipeline) không đổi.
   minio:
-    image: minio/minio:RELEASE.2025-02-28T09-55-16Z
+    image: rustfs/rustfs:1.0.7
     profiles: ["core", "data", "all"]
-    command: server /data --console-address ":9001"
     environment:
-      MINIO_ROOT_USER: minioadmin
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+      RUSTFS_ACCESS_KEY: minioadmin
+      RUSTFS_SECRET_KEY: ${MINIO_ROOT_PASSWORD}
+      RUSTFS_ADDRESS: ":9000"
+      RUSTFS_CONSOLE_ADDRESS: ":9001"
+      RUSTFS_CONSOLE_ENABLE: "true"
     ports:
       - "127.0.0.1:28103:9000"
       - "127.0.0.1:28104:9001"
@@ -232,6 +236,24 @@ services:
       connect:
         condition: service_healthy
 
+  airflow-init:
+    image: apache/airflow:2.11.1-python3.11
+    profiles: ["data", "all"]
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - |
+        airflow db migrate &&
+        airflow users create --username admin --password "$$AIRFLOW_ADMIN_PASSWORD" --firstname a --lastname d --role Admin --email admin@example.com || true
+    environment:
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:${AIRFLOW_DB_PASSWORD}@postgres:5432/airflow
+      AIRFLOW_ADMIN_PASSWORD: ${AIRFLOW_DB_PASSWORD}
+    networks:
+      - core-net
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
   airflow-webserver:
     image: apache/airflow:2.11.1-python3.11
     profiles: ["data", "all"]
@@ -252,6 +274,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      airflow-init:
+        condition: service_completed_successfully
     healthcheck:
       test: ["CMD-SHELL", "curl -sf http://localhost:8080/health || exit 1"]
       interval: 15s
@@ -275,6 +299,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      airflow-init:
+        condition: service_completed_successfully
     healthcheck:
       test: ["CMD-SHELL", "airflow jobs check --job-type SchedulerJob --hostname \"$${HOSTNAME}\""]
       interval: 30s
