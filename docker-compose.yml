@@ -52,7 +52,7 @@ services:
       AGENT_DB_PASSWORD: ${AGENT_DB_PASSWORD}
     volumes:
       - pg_data:/var/lib/postgresql/data
-      - ./config/postgres:/docker-entrypoint-initdb.d:ro
+      - ./data/postgres/init:/docker-entrypoint-initdb.d:ro
     networks:
       - core-net
       - agents-net
@@ -218,11 +218,12 @@ services:
   register-cdc:
     image: quay.io/debezium/connect:3.2.0.Final
     profiles: ["data", "all"]
-    entrypoint: ["/bin/bash", "/scripts/register-cdc.sh"]
+    entrypoint: ["/bin/sh", "-c", "printf '%s' \"$$CDC_PASSWORD\" > /tmp/cdc_password && CDC_PASSWORD_FILE=/tmp/cdc_password sh /register.sh"]
     environment:
       CDC_PASSWORD: ${CDC_PASSWORD}
     volumes:
-      - ./scripts:/scripts:ro
+      - ./data/debezium/connector.json:/connector.json:ro
+      - ./data/debezium/register.sh:/register.sh:ro
     networks:
       - core-net
     mem_limit: 256m
@@ -243,7 +244,7 @@ services:
     ports:
       - "127.0.0.1:28102:8080"
     volumes:
-      - ./dags:/opt/airflow/dags:ro
+      - ./data/airflow/dags:/opt/airflow/dags:ro
     networks:
       - core-net
       - obs-net
@@ -267,7 +268,7 @@ services:
       AIRFLOW__CORE__LOAD_EXAMPLES: "false"
       PIPELINE_TOKEN: ${PIPELINE_TOKEN}
     volumes:
-      - ./dags:/opt/airflow/dags:ro
+      - ./data/airflow/dags:/opt/airflow/dags:ro
     networks:
       - core-net
     mem_limit: 1843m
@@ -282,19 +283,23 @@ services:
 
   pipeline:
     build:
-      context: ./services/pipeline
+      context: ./data/pipeline
     profiles: ["data", "all"]
     environment:
       PIPELINE_TOKEN: ${PIPELINE_TOKEN}
-      DATABASE_URL: postgresql://ingest:${INGEST_DB_PASSWORD}@postgres:5432/capstone
+      LAKE_URI: s3://lake
+      S3_ENDPOINT: http://minio:9000
+      S3_ACCESS_KEY: minioadmin
+      S3_SECRET_KEY: ${MINIO_ROOT_PASSWORD}
       KAFKA_BOOTSTRAP: kafka:9092
-      MINIO_ENDPOINT: http://minio:9000
-      MINIO_ACCESS_KEY: minioadmin
-      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD}
+      PG_DSN: postgresql://ingest:${INGEST_DB_PASSWORD}@postgres:5432/capstone
       QDRANT_URL: http://qdrant:6333
       QDRANT_API_KEY: ${QDRANT_API_KEY}
       LITELLM_URL: http://litellm:4000
-      LITELLM_API_KEY: ${LITELLM_MASTER_KEY}
+      LITELLM_KEY: ${LITELLM_MASTER_KEY}
+      DOCS_PATH: /data/documents.json
+    volumes:
+      - ./data/generated:/data:ro
     ports:
       - "127.0.0.1:28116:8000"
     networks:

@@ -1,0 +1,101 @@
+import hmac
+import duckdb
+from fastapi import FastAPI, Header, HTTPException, Depends
+from fastapi.responses import JSONResponse, Response
+from prometheus_client import Counter, Gauge, generate_latest, CONTENT_TYPE_LATEST
+from pydantic import BaseModel
+from . import config as C, store, steps
+
+app = FastAPI(title="day28-pipeline")
+STEPS_TOTAL = Counter("day28_pipeline_steps_total", "Số lần chạy bước", ["step", "outcome"])
+G_VER = Gauge("day28_pipeline_gold_version", "Phiên bản Gold đã công bố")
+G_PUB = Gauge("day28_pipeline_published_seconds", "Giây kể từ lần công bố gần nhất")
+G_DELAY = Gauge("day28_pipeline_cdc_delay_seconds", "Độ trễ CDC")
+CONTRACT_FAIL = Counter("day28_pipeline_contract_failures_total", "Check contract vi phạm", ["check"])
+
+def auth(authorization: str = Header(default="")):
+    tok = authorization.removeprefix("Bearer ").strip()
+    if not C.PIPELINE_TOKEN or not hmac.compare_digest(tok, C.PIPELINE_TOKEN):
+        raise HTTPException(401, "token không hợp lệ")
+
+class Body(BaseModel):
+    airflow_run_id: str | None = None
+
+@app.get("/health")
+def health():
+    return {"status": "ok"}
+
+@app.post("/steps/{step}", dependencies=[Depends(auth)])
+def run_step(step: str, body: Body):
+    fn = steps.STEPS.get(step)
+    if not fn:
+        raise HTTPException(404, "bước không tồn tại")
+    try:
+        out = fn(body.airflow_run_id)
+    except steps.ContractViolation as e:
+        STEPS_TOTAL.labels(step, "contract_violation").inc()
+        for f in e.failed:
+            CONTRACT_FAIL.labels(f["check"]).inc()
+        return JSONResponse(status_code=422, content={"message": "vi phạm data contract", "failed": e.failed})
+    except Exception as e:
+        STEPS_TOTAL.labels(step, "error").inc()
+        raise HTTPException(500, f"{type(e).__name__}: {e}")
+    STEPS_TOTAL.labels(step, "ok").inc()
+    if step == "publish" and out.get("gold_version") is not None:
+        G_VER.set(out["gold_version"])
+    return out
+
+@app.get("/publication", dependencies=[Depends(auth)])
+def publication():
+    m = store.get_json("manifests/latest.json")
+    if not m:
+        raise HTTPException(404, "chưa công bố")
+    return m
+
+def _published_version():
+    m = store.get_json("manifests/latest.json")
+    return m["gold_version"] if m else None
+
+@app.get("/facts/{account_id}", dependencies=[Depends(auth)])
+def facts(account_id: str):
+    t = store.read("gold/account_facts")
+    if t is None:
+        raise HTTPException(404, "Gold chưa có")
+    r = duckdb.execute("SELECT * FROM t WHERE account_id = ?", [account_id]).fetch_arrow_table().to_pylist()
+    if not r:
+        raise HTTPException(404, "không có khách hàng")
+    return {**r[0], "gold_version": store.version("gold/account_facts")}
+
+@app.get("/gold/region_summary", dependencies=[Depends(auth)])
+def region_summary():
+    t = store.read("gold/region_summary")
+    if t is None:
+        raise HTTPException(404, "Gold chưa có")
+    return {"gold_version": store.version("gold/account_facts"), "rows": t.to_pylist()}
+
+@app.get("/tables", dependencies=[Depends(auth)])
+def tables():
+    out = {}
+    for p in ("bronze/cdc", "bronze/documents", "silver/accounts", "silver/orders", "silver/credit_requests", "silver/documents",
+              "gold/account_facts", "gold/region_summary", "quarantine/bronze"):
+        t = store.read(p)
+        out[p] = {"version": store.version(p), "rows": t.num_rows if t is not None else 0}
+    return out
+
+@app.get("/lineage/events", dependencies=[Depends(auth)])
+def lineage_events(limit: int = 20):
+    return store.list_json("lineage/", min(max(limit, 1), 200))
+
+@app.get("/metrics")
+def metrics():
+    import time
+    m = store.get_json("manifests/latest.json")
+    if m:
+        G_VER.set(m["gold_version"])
+        from datetime import datetime
+        G_PUB.set(max(0, time.time() - datetime.fromisoformat(m["published_at"]).timestamp()))
+    try:
+        G_DELAY.set(steps.cdc_delay())
+    except Exception:
+        pass
+    return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)

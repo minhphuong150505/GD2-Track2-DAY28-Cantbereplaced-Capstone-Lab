@@ -1,0 +1,36 @@
+# Data contract (kiểu ODCS). Mỗi check là SQL trả SỐ DÒNG VI PHẠM (0 = đạt).
+# View có sẵn: accounts, orders, credit_requests, documents (Silver).
+datasets:
+  accounts:
+    checks:
+      - {name: accounts_not_empty, sql: "SELECT CASE WHEN count(*)=0 THEN 1 ELSE 0 END FROM accounts"}
+      - {name: accounts_id_unique, sql: "SELECT count(*)-count(DISTINCT id) FROM accounts"}
+      - {name: accounts_name_not_blank, sql: "SELECT count(*) FROM accounts WHERE display_name IS NULL OR trim(display_name)=''"}
+      - {name: accounts_status_domain, sql: "SELECT count(*) FROM accounts WHERE status IS NULL OR status NOT IN ('active','paused','pending')"}
+      - {name: accounts_segment_domain, sql: "SELECT count(*) FROM accounts WHERE segment IS NULL OR segment NOT IN ('sme','mid','enterprise')"}
+      - {name: accounts_credit_non_negative, sql: "SELECT count(*) FROM accounts WHERE credit_vnd IS NULL OR credit_vnd < 0"}
+      - name: accounts_credit_under_segment_cap
+        sql: "SELECT count(*) FROM accounts WHERE credit_vnd > CASE segment WHEN 'sme' THEN 400000000 WHEN 'mid' THEN 2000000000 WHEN 'enterprise' THEN 10000000000 ELSE 0 END"
+      - {name: accounts_region_not_blank, sql: "SELECT count(*) FROM accounts WHERE region IS NULL OR trim(region)=''"}
+  orders:
+    checks:
+      - {name: orders_not_empty, sql: "SELECT CASE WHEN count(*)=0 THEN 1 ELSE 0 END FROM orders"}
+      - {name: orders_id_unique, sql: "SELECT count(*)-count(DISTINCT id) FROM orders"}
+      - {name: orders_status_domain, sql: "SELECT count(*) FROM orders WHERE status IS NULL OR status NOT IN ('draft','confirmed','paid')"}
+      - {name: orders_amount_non_negative, sql: "SELECT count(*) FROM orders WHERE amount_vnd IS NULL OR amount_vnd < 0"}
+      - {name: orders_account_fk, sql: "SELECT count(*) FROM orders o LEFT JOIN accounts a ON a.id=o.account_id WHERE a.id IS NULL"}
+  credit_requests:
+    checks:
+      - {name: requests_id_unique, sql: "SELECT count(*)-count(DISTINCT id) FROM credit_requests"}
+      - {name: requests_amount_positive, sql: "SELECT count(*) FROM credit_requests WHERE requested_vnd IS NULL OR requested_vnd <= 0"}
+      - {name: requests_status_domain, sql: "SELECT count(*) FROM credit_requests WHERE status IS NULL OR status NOT IN ('submitted','approved','rejected')"}
+      - {name: requests_idem_key_unique, sql: "SELECT count(*)-count(DISTINCT idempotency_key) FROM credit_requests"}
+      - {name: requests_account_fk, sql: "SELECT count(*) FROM credit_requests r LEFT JOIN accounts a ON a.id=r.account_id WHERE a.id IS NULL"}
+  documents:
+    checks:
+      - {name: documents_id_format, sql: "SELECT count(*) FROM documents WHERE id IS NULL OR NOT regexp_matches(id, '^DOC-[A-Z]+-[0-9]{2}$')"}
+      - {name: documents_id_unique, sql: "SELECT count(*)-count(DISTINCT id) FROM documents"}
+      - {name: documents_title_not_blank, sql: "SELECT count(*) FROM documents WHERE title IS NULL OR trim(title)=''"}
+      - {name: documents_content_not_blank, sql: "SELECT count(*) FROM documents WHERE content IS NULL OR trim(content)=''"}
+      - {name: documents_min_role_domain, sql: "SELECT count(*) FROM documents WHERE min_role IS NULL OR min_role NOT IN ('viewer','analyst','admin')"}
+      - {name: documents_category_domain, sql: "SELECT count(*) FROM documents WHERE category IS NULL OR category NOT IN ('credit','order','data','ops','privacy','agent','vendor')"}
