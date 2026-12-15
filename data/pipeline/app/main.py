@@ -7,6 +7,23 @@ from pydantic import BaseModel
 from . import config as C, store, steps
 
 app = FastAPI(title="day28-pipeline")
+
+@app.on_event("startup")
+def ensure_buckets():
+    """Tạo bucket S3 (lake, artifacts, langfuse) nếu chưa có: không dùng được image mc."""
+    if not store.is_s3():
+        return
+    import time
+    s3 = store._s3()
+    for _ in range(30):
+        try:
+            have = {b["Name"] for b in s3.list_buckets()["Buckets"]}
+            for b in ("lake", "artifacts", "langfuse"):
+                if b not in have:
+                    s3.create_bucket(Bucket=b)
+            return
+        except Exception:
+            time.sleep(2)
 STEPS_TOTAL = Counter("day28_pipeline_steps_total", "Số lần chạy bước", ["step", "outcome"])
 G_VER = Gauge("day28_pipeline_gold_version", "Phiên bản Gold đã công bố")
 G_PUB = Gauge("day28_pipeline_published_seconds", "Giây kể từ lần công bố gần nhất")
