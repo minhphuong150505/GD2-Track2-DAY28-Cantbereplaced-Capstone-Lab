@@ -105,7 +105,19 @@ _(Phần của `Ptuancuong`. Cấu hình đã viết và kiểm tra cú pháp YA
 - **Chưa làm:** nối hai trace (agent-chat và litellm) bằng `traceparent` (bonus).
 
 ## 8. Chi phí LLM
-- Nhóm dùng gateway chung có hạn mức $20; hiện chưa phát sinh chi phí đáng kể do đang kiểm thử bằng unit test/mock. _(Cập nhật tổng chi phí thực tế sau khi chạy 3 lần `make test` ở CP7)_
+Số liệu lấy từ API của LiteLLM (`/key/info`, `/global/spend/models`, `/global/activity`) trên stack của `Ptuancuong` ngày 2026-12-15, mô hình `gemini/gemini-3.5-flash-lite` qua khóa Gemini gói miễn phí.
+
+| Virtual key | Chi tiêu (USD) | Ngân sách (USD) | Dùng |
+|---|---:|---:|---:|
+| `agent-api` | 0,2872 | 1,00 | 28,7% |
+| `research-agent` | 0,0028 | 0,50 | 0,6% |
+| **Tổng theo mô hình `gemini/gemini-3.5-flash-lite`** | **0,2900** | | |
+| Embedding (`embed`, vLLM cục bộ) | 0,0000 | | |
+
+- Trong ngày có **375 request** qua LiteLLM, **741.263 token** (gồm cả embedding, lần thử lại khi bị 429 và các lần gọi gỡ lỗi).
+- Khoảng chi tiêu này bao trùm toàn bộ quá trình dựng và gỡ lỗi: nhiều lần chạy lẻ từng case, 1 lần chạy trọn bộ, 2 đợt chạy 3 lần liên tiếp bộ chấp nhận (6 lần chạy 10 case) và các lần thử tay. Không tách riêng được một lần chạy, nên chưa có con số "mỗi lần `make test`" để so với mức tham khảo 0,02-0,06 USD.
+- LiteLLM tính theo bảng giá của mô hình. Với gói miễn phí của Google, số tiền thực phải trả là 0 USD, nhưng bị giới hạn 15 request/phút nên LiteLLM phải thử lại (`num_retries: 5`) và thời gian chạy từng case dao động mạnh.
+- Chi phí của các thành viên khác khi chạy riêng trên máy của họ không có trong bảng này.
 
 ## 9. Lỗi thật đã gặp và cách sửa
 1. **Xung đột module `app` khi chạy gộp `pytest` cho nhiều service:**
