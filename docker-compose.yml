@@ -571,6 +571,7 @@ services:
     environment:
       DATABASE_URL: postgresql://langfuse:${LANGFUSE_DB_PASSWORD}@postgres:5432/langfuse
       NEXTAUTH_URL: http://127.0.0.1:28109
+      HOSTNAME: "0.0.0.0"   # Next.js mặc định chỉ nghe trên 1 IP; container có 2 mạng nên các service khác không tới được
       NEXTAUTH_SECRET: ${LANGFUSE_NEXTAUTH_SECRET}
       LANGFUSE_INIT_ORG_ID: day28-org
       LANGFUSE_INIT_ORG_NAME: Day28
@@ -614,7 +615,7 @@ services:
       minio-init:
         condition: service_completed_successfully
     healthcheck:
-      test: ["CMD-SHELL", "curl -sf http://localhost:3000/api/public/health || exit 1"]
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/api/public/health >/dev/null || exit 1"]
       interval: 15s
       timeout: 5s
       retries: 15
