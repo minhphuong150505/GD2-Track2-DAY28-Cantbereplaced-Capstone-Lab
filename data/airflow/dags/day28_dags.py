@@ -21,7 +21,7 @@ def gate(step, run_id=None, **_):
 
 default_args = {"retries": 2, "retry_delay": timedelta(seconds=10), "owner": "data"}
 
-with DAG("cdc_lakehouse", start_date=datetime(2026, 1, 1), schedule="* * * * *", catchup=False, max_active_runs=1,
+with DAG("cdc_lakehouse", start_date=datetime(2026, 1, 1), schedule="* * * * *", catchup=False, max_active_runs=1, is_paused_upon_creation=False,
          default_args=default_args, tags=["day28"]) as cdc:
     t_bronze = ShortCircuitOperator(task_id="cdc_to_bronze", python_callable=gate, op_kwargs={"step": "bronze", "run_id": "{{ run_id }}"})
     t_silver = PythonOperator(task_id="bronze_to_silver", python_callable=call, op_kwargs={"step": "silver", "run_id": "{{ run_id }}"})
@@ -30,7 +30,7 @@ with DAG("cdc_lakehouse", start_date=datetime(2026, 1, 1), schedule="* * * * *",
     t_pub = PythonOperator(task_id="publish", python_callable=call, op_kwargs={"step": "publish", "run_id": "{{ run_id }}"})
     t_bronze >> t_silver >> t_contract >> t_gold >> t_pub
 
-with DAG("documents_to_qdrant", start_date=datetime(2026, 1, 1), schedule="*/5 * * * *", catchup=False, max_active_runs=1,
+with DAG("documents_to_qdrant", start_date=datetime(2026, 1, 1), schedule="*/5 * * * *", catchup=False, max_active_runs=1, is_paused_upon_creation=False,
          default_args=default_args, tags=["day28"]) as docs:
     d1 = ShortCircuitOperator(task_id="docs_bronze", python_callable=gate, op_kwargs={"step": "docs_bronze", "run_id": "{{ run_id }}"})
     d2 = PythonOperator(task_id="docs_silver", python_callable=call, op_kwargs={"step": "docs_silver", "run_id": "{{ run_id }}"})

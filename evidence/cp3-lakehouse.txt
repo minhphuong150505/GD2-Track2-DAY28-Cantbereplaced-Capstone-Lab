@@ -1,0 +1,24 @@
+CP2/CP3 · Data & Lakehouse — chạy thật trên Docker Compose (postgres, kafka, connect, minio=RustFS 1.0.7, qdrant, airflow, pipeline)
+Ngày: 2026-12-15. Chưa chạy: tự kiểm 5 (tìm kiếm ngữ nghĩa) vì cần LiteLLM + vllm-embedding (máy Docker 8 GiB RAM không đủ).
+
+[CP2] Debezium: connector capstone-cdc = RUNNING, task RUNNING. Snapshot bronze/cdc = 2500 dòng (200 accounts + 2000 orders + 300 credit_requests).
+
+[CP3-0] 5 bước chạy tay: bronze {changed:true,rows:2500} -> silver rows 2500 -> contract {ok:true,checks:18} -> gold {rows:200,gold_version:0} -> publish.
+
+[CP3-1] UPDATE crm.accounts SET credit_vnd=150000000 WHERE id='C-1001'
+  bronze rows:1 -> gold_version 0 -> 1; GET /facts/C-1001: credit_vnd 191000000 -> 150000000, gold_version 1.
+
+[CP3-2] UPDATE credit_vnd=900000000000 (sme, trần 400 triệu) trong lúc DAG chạy mỗi phút:
+  Run scheduled__2026-12-15T07:05:00 = failed. cdc_to_bronze success, bronze_to_silver success, contract_check FAILED,
+  silver_to_gold upstream_failed, publish upstream_failed.
+  POST /steps/contract -> HTTP 422 {"failed":[{"dataset":"accounts","check":"accounts_credit_under_segment_cap","violations":1}]}
+  GET /publication: gold_version vẫn = 1 (published_at không đổi). Có contracts/quarantine/*.json trong bucket lake.
+  Sửa lại credit_vnd=300000000 -> run kế tiếp success, gold_version = 2, /facts/C-1001 credit_vnd=300000000.
+
+[CP3-3] Xóa C-1002 (kèm 9 đơn, 4 yêu cầu do FK): sau 1 chu kỳ DAG, GET /facts/C-1002 = 404,
+  gold_version = 3, rows = 199, serving.account_features còn 199 dòng (gold_version=3), không còn C-1002.
+
+[CP3-4] POST /steps/bronze 2 lần liên tiếp: changed:false, rows:0; bronze/cdc giữ nguyên {version:1, rows:2501}.
+
+Lineage: GET /lineage/events trả START/COMPLETE kèm outputStatistics.rowCount (vd. publish rowCount 199).
+Metrics: day28_pipeline_steps_total{step,outcome} tăng theo từng bước.
