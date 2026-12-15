@@ -17,5 +17,7 @@
   "key.converter": "org.apache.kafka.connect.json.JsonConverter",
   "value.converter": "org.apache.kafka.connect.json.JsonConverter",
   "key.converter.schemas.enable": "false",
-  "value.converter.schemas.enable": "false"
+  "value.converter.schemas.enable": "false",
+  "heartbeat.interval.ms": "10000",
+  "heartbeat.action.query": "INSERT INTO ops.heartbeat (id, ts) VALUES (1, now()) ON CONFLICT (id) DO UPDATE SET ts = EXCLUDED.ts"
 }

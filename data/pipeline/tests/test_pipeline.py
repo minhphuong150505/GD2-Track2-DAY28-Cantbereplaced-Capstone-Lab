@@ -149,3 +149,17 @@ def test_read_cached_reads_once_per_version(lake, monkeypatch):
 def test_read_cached_missing_table(lake):
     from app import store
     assert store.read_cached("gold/does_not_exist") == (-1, None)
+
+
+def test_watchdog_decide():
+    from app.watchdog import decide
+    # decide(active_pid, heartbeat_age, topic_stalled_for, now, last_action, kafka_up)
+    assert decide(None, 500, 500, 1000, 0) == "ok"                       # không có walsender (connect đang tắt)
+    assert decide(123, 10, 5, 1000, 0) == "ok"                           # khỏe: heartbeat mới, topic heartbeat còn tăng
+    assert decide(123, 200, None, 1000, 0) == "heal"                     # heartbeat DB cũ + slot active
+    assert decide(123, 2, 120, 1000, 0) == "heal"                        # heartbeat DB khỏe nhưng topic đứng yên (ca đã gặp)
+    assert decide(123, 2, 20, 1000, 0) == "ok"                           # mới đứng yên 20 s: chưa kết luận
+    assert decide(123, 2, None, 1000, 0) == "ok"                         # chưa có số đo topic: không chữa
+    assert decide(123, 200, 200, 1000, 0, kafka_up=False) == "ok"        # Kafka chưa lên: không chữa (task mới giữ producer hỏng)
+    assert decide(123, 200, 200, 1000, 950) == "ok"                      # trong cooldown
+    assert decide(123, 200, 200, 1000, 800) == "heal"                    # hết cooldown

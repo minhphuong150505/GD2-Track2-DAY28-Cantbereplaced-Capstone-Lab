@@ -55,3 +55,14 @@ GRANT INSERT ON erp.credit_requests TO agent_app;
 GRANT USAGE ON SCHEMA serving TO ingest, agent_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON serving.account_features TO ingest;
 GRANT SELECT ON serving.account_features TO agent_app;
+
+-- Heartbeat cho Debezium: connector tự ghi bảng này mỗi vài giây khi đang stream khỏe.
+-- `ts` cũ quá ngưỡng trong khi slot vẫn active = connector kẹt (vd. sau khi Kafka tắt, walsender cũ giữ slot);
+-- watchdog trong dịch vụ pipeline sẽ giải phóng slot. Bảng KHÔNG nằm trong publication.
+CREATE SCHEMA ops;
+CREATE TABLE ops.heartbeat (id int PRIMARY KEY, ts timestamptz NOT NULL);
+INSERT INTO ops.heartbeat VALUES (1, now());
+GRANT USAGE ON SCHEMA ops TO cdc, ingest;
+GRANT SELECT, INSERT, UPDATE ON ops.heartbeat TO cdc;
+GRANT SELECT ON ops.heartbeat TO ingest;
+GRANT pg_signal_backend TO ingest;   -- chỉ để watchdog kết thúc walsender bị treo (không áp dụng cho superuser)
