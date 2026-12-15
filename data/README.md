@@ -12,3 +12,7 @@ Quyết định định nghĩa: `confirmed_total_vnd` = tổng đơn `confirmed`
 - Env cần: `LAKE_URI=s3://lake`, `S3_ENDPOINT/S3_ACCESS_KEY/S3_SECRET_KEY`, `KAFKA_BOOTSTRAP`, `PG_DSN` (role `ingest`), `QDRANT_URL/QDRANT_API_KEY`, `LITELLM_URL/LITELLM_KEY`, `PIPELINE_TOKEN`, mount `documents.json` tại `DOCS_PATH`.
 - Airflow cần `requests` và env `PIPELINE_TOKEN`; DAG `cdc_lakehouse` (mỗi phút) và `documents_to_qdrant` (5 phút).
 - Chưa thử trên Kafka/MinIO/Qdrant/Airflow thật (cần compose của Platform).
+
+## Chaos / tải (`chaos/run_chaos.py`)
+`python3 data/chaos/run_chaos.py` (stack data đã lên, đã `make seed`): đo độ trễ CDC, tắt `pipeline`/`connect`/`kafka` 60 s, tải 1500 dòng, rồi so nguồn với `serving.account_features` và kiểm Bronze không trùng. Kết quả: `evidence/chaos-data.txt`.
+Watchdog (`pipeline/app/watchdog.py`) tự chữa Debezium kẹt giữ slot sau khi Kafka tắt-bật; cần heartbeat Debezium (`ops.heartbeat`, đã có trong `postgres/init` và `debezium/connector.json`).
