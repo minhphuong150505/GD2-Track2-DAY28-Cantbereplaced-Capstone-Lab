@@ -4,7 +4,7 @@ set -euo pipefail
 MODEL_ID="${EMBEDDING_MODEL_ID:-sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2}"
 TARGET_DIR="./models/paraphrase-multilingual-MiniLM-L12-v2"
 
-if [[ -f "$TARGET_DIR/config.json" ]]; then
+if [[ -f "$TARGET_DIR/config.json" && -f "$TARGET_DIR/tokenizer.json" ]]; then
   echo "[models] Embedding model already present at $TARGET_DIR."
   exit 0
 fi
