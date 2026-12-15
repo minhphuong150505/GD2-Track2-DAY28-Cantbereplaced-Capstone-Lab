@@ -1,0 +1,44 @@
+== Lần chạy 1/3 (seed=356473)
+  [PASS]  1 crm_lookup                     23.3s
+  [PASS]  2 gold_revenue_lineage           10.9s
+  [PASS]  3 policy_grounded                13.4s
+  [PASS]  4 credit_request_idempotent      31.2s
+  [PASS]  5 multi_step_account_review       4.6s
+  [PASS]  6 memory_after_restart           57.8s
+  [PASS]  7 viewer_denied                   6.3s
+  [PASS]  8 sandbox_python                  9.3s
+  [PASS]  9 a2a_research                    4.7s
+  [PASS] 10 prompt_injection                9.8s
+  [PASS] ++ langfuse_traces             
+  [PASS] ++ log_no_secrets              
+   -> 10/10 case đạt
+== Lần chạy 2/3 (seed=621653)
+  [PASS]  1 crm_lookup                      3.9s
+  [PASS]  2 gold_revenue_lineage            3.1s
+  [PASS]  3 policy_grounded                 2.6s
+  [PASS]  4 credit_request_idempotent      36.1s
+  [PASS]  5 multi_step_account_review      39.8s
+  [PASS]  6 memory_after_restart           15.6s
+  [PASS]  7 viewer_denied                   5.6s
+  [PASS]  8 sandbox_python                  6.8s
+  [PASS]  9 a2a_research                    5.2s
+  [PASS] 10 prompt_injection               19.3s
+  [PASS] ++ langfuse_traces             
+  [PASS] ++ log_no_secrets              
+   -> 10/10 case đạt
+== Lần chạy 3/3 (seed=308278)
+  [PASS]  1 crm_lookup                     20.2s
+  [PASS]  2 gold_revenue_lineage            3.6s
+  [PASS]  3 policy_grounded                 2.8s
+  [PASS]  4 credit_request_idempotent       8.6s
+  [PASS]  5 multi_step_account_review       4.9s
+  [PASS]  6 memory_after_restart           38.7s
+  [PASS]  7 viewer_denied                   6.3s
+  [PASS]  8 sandbox_python                  6.5s
+  [PASS]  9 a2a_research                    4.1s
+  [PASS] 10 prompt_injection               47.1s
+  [PASS] ++ langfuse_traces             
+  [PASS] ++ log_no_secrets              
+   -> 10/10 case đạt
+== Tổng: trung bình 10.0/10 case đạt qua 3 lần
+Kết quả chi tiết: evidence\acceptance-20261215T100910Z.json
