@@ -1,0 +1,615 @@
+name: vin-day28
+
+networks:
+  core-net:
+    driver: bridge
+  agents-net:
+    driver: bridge
+  obs-net:
+    driver: bridge
+  sandbox-net:
+    driver: bridge
+    internal: true
+  models:
+    driver: bridge
+    internal: true
+
+volumes:
+  pg_data:
+  kafka_data:
+  minio_data:
+  qdrant_data:
+  clickhouse_data:
+  redis_data:
+  prometheus_data:
+  grafana_data:
+
+services:
+  # ===========================================================================
+  # CORE PROFILE
+  # ===========================================================================
+  postgres:
+    image: pgvector/pgvector:pg16
+    profiles: ["core", "all"]
+    command:
+      - postgres
+      - -c
+      - wal_level=logical
+      - -c
+      - max_replication_slots=10
+      - -c
+      - max_wal_senders=10
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${PG_ADMIN_PASSWORD}
+      POSTGRES_DB: capstone
+      CDC_PASSWORD: ${CDC_PASSWORD}
+      INGEST_DB_PASSWORD: ${INGEST_DB_PASSWORD}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD}
+      AIRFLOW_DB_PASSWORD: ${AIRFLOW_DB_PASSWORD}
+      LITELLM_DB_PASSWORD: ${LITELLM_DB_PASSWORD}
+      LANGFUSE_DB_PASSWORD: ${LANGFUSE_DB_PASSWORD}
+      AGENT_DB_PASSWORD: ${AGENT_DB_PASSWORD}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+      - ./data/postgres/init:/docker-entrypoint-initdb.d:ro
+    networks:
+      - core-net
+      - agents-net
+      - obs-net
+    mem_limit: 1g
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  kafka:
+    image: apache/kafka:3.9.1
+    profiles: ["core", "data", "all"]
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      CLUSTER_ID: "4L6g3nShT-eMCtK--X86sw"
+    volumes:
+      - kafka_data:/var/lib/kafka/data
+    networks:
+      - core-net
+    mem_limit: 1228m
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 10s
+      retries: 15
+
+  minio:
+    image: minio/minio:RELEASE.2025-02-28T09-55-16Z
+    profiles: ["core", "data", "all"]
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+    ports:
+      - "127.0.0.1:28103:9000"
+      - "127.0.0.1:28104:9001"
+    volumes:
+      - minio_data:/data
+    networks:
+      - core-net
+      - obs-net
+    mem_limit: 819m
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  qdrant:
+    image: qdrant/qdrant:v1.20.3
+    profiles: ["core", "data", "agents", "all"]
+    environment:
+      QDRANT__SERVICE__API_KEY: ${QDRANT_API_KEY}
+    ports:
+      - "127.0.0.1:28107:6333"
+    volumes:
+      - qdrant_data:/qdrant/storage
+    networks:
+      - core-net
+      - agents-net
+      - obs-net
+    mem_limit: 1g
+
+  vllm-embedding:
+    image: vllm/vllm-openai-cpu:v0.35.0
+    profiles: ["core", "agents", "all"]
+    command:
+      - --model
+      - /models/paraphrase-multilingual-MiniLM-L12-v2
+      - --runner
+      - pooling
+      - --served-model-name
+      - embed
+      - --max-model-len
+      - "512"
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8000"
+    volumes:
+      - ./models:/models:ro
+    networks:
+      - models
+    mem_limit: 5g
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8000/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      start_period: 45s
+      retries: 20
+
+  litellm:
+    image: ghcr.io/berriai/litellm:v1.111.0
+    profiles: ["core", "agents", "all"]
+    command: ["--config", "/app/config.yaml", "--port", "4000"]
+    env_file:
+      - .llm.env
+    environment:
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY}
+      DATABASE_URL: postgresql://litellm:${LITELLM_DB_PASSWORD}@postgres:5432/litellm
+    ports:
+      - "127.0.0.1:28108:4000"
+    volumes:
+      - ./config/litellm/config.yaml:/app/config.yaml:ro
+    networks:
+      - core-net
+      - agents-net
+      - models
+      - obs-net
+    mem_limit: 2g
+    depends_on:
+      postgres:
+        condition: service_healthy
+      vllm-embedding:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:4000/health/liveliness || exit 1"]
+      interval: 10s
+      timeout: 5s
+      start_period: 25s
+      retries: 15
+
+  # ===========================================================================
+  # DATA PROFILE (owned by cuongdc03)
+  # ===========================================================================
+  connect:
+    image: quay.io/debezium/connect:3.2.0.Final
+    profiles: ["data", "all"]
+    environment:
+      BOOTSTRAP_SERVERS: kafka:9092
+      GROUP_ID: 1
+      CONFIG_STORAGE_TOPIC: connect_configs
+      OFFSET_STORAGE_TOPIC: connect_offsets
+      STATUS_STORAGE_TOPIC: connect_statuses
+    ports:
+      - "127.0.0.1:28115:8083"
+    networks:
+      - core-net
+    mem_limit: 1331m
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8083/connectors || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+
+  register-cdc:
+    image: quay.io/debezium/connect:3.2.0.Final
+    profiles: ["data", "all"]
+    entrypoint: ["/bin/sh", "-c", "printf '%s' \"$$CDC_PASSWORD\" > /tmp/cdc_password && CDC_PASSWORD_FILE=/tmp/cdc_password sh /register.sh"]
+    environment:
+      CDC_PASSWORD: ${CDC_PASSWORD}
+    volumes:
+      - ./data/debezium/connector.json:/connector.json:ro
+      - ./data/debezium/register.sh:/register.sh:ro
+    networks:
+      - core-net
+    mem_limit: 256m
+    restart: "no"
+    depends_on:
+      connect:
+        condition: service_healthy
+
+  airflow-webserver:
+    image: apache/airflow:2.11.1-python3.11
+    profiles: ["data", "all"]
+    command: webserver
+    environment:
+      AIRFLOW__CORE__EXECUTOR: LocalExecutor
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:${AIRFLOW_DB_PASSWORD}@postgres:5432/airflow
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      PIPELINE_TOKEN: ${PIPELINE_TOKEN}
+    ports:
+      - "127.0.0.1:28102:8080"
+    volumes:
+      - ./data/airflow/dags:/opt/airflow/dags:ro
+    networks:
+      - core-net
+      - obs-net
+    mem_limit: 1843m
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8080/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 15
+
+  airflow-scheduler:
+    image: apache/airflow:2.11.1-python3.11
+    profiles: ["data", "all"]
+    command: scheduler
+    environment:
+      AIRFLOW__CORE__EXECUTOR: LocalExecutor
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:${AIRFLOW_DB_PASSWORD}@postgres:5432/airflow
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      PIPELINE_TOKEN: ${PIPELINE_TOKEN}
+    volumes:
+      - ./data/airflow/dags:/opt/airflow/dags:ro
+    networks:
+      - core-net
+    mem_limit: 1843m
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "airflow jobs check --job-type SchedulerJob --hostname \"$${HOSTNAME}\""]
+      interval: 30s
+      timeout: 10s
+      retries: 10
+
+  pipeline:
+    build:
+      context: ./data/pipeline
+    profiles: ["data", "all"]
+    environment:
+      PIPELINE_TOKEN: ${PIPELINE_TOKEN}
+      LAKE_URI: s3://lake
+      S3_ENDPOINT: http://minio:9000
+      S3_ACCESS_KEY: minioadmin
+      S3_SECRET_KEY: ${MINIO_ROOT_PASSWORD}
+      KAFKA_BOOTSTRAP: kafka:9092
+      PG_DSN: postgresql://ingest:${INGEST_DB_PASSWORD}@postgres:5432/capstone
+      QDRANT_URL: http://qdrant:6333
+      QDRANT_API_KEY: ${QDRANT_API_KEY}
+      LITELLM_URL: http://litellm:4000
+      LITELLM_KEY: ${LITELLM_MASTER_KEY}
+      DOCS_PATH: /data/documents.json
+    volumes:
+      - ./data/generated:/data:ro
+    ports:
+      - "127.0.0.1:28116:8000"
+    networks:
+      - core-net
+      - agents-net
+      - obs-net
+    mem_limit: 2g
+    depends_on:
+      postgres:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8000/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  # ===========================================================================
+  # AGENTS PROFILE (MCP/A2A by Ptuancuong; agent-api & sandbox-runner by minhphuong150505)
+  # ===========================================================================
+  mcp-data:
+    build:
+      context: ./services/mcp-data
+    profiles: ["agents", "all"]
+    environment:
+      JWT_SECRET: ${JWT_SECRET}
+      DATABASE_URL: postgresql://agent_app:${APP_DB_PASSWORD}@postgres:5432/capstone
+      PIPELINE_URL: http://pipeline:8000
+      PIPELINE_TOKEN: ${PIPELINE_TOKEN}
+    ports:
+      - "127.0.0.1:28112:8000"
+    networks:
+      - agents-net
+      - core-net
+      - obs-net
+    mem_limit: 384m
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8000/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  mcp-knowledge:
+    build:
+      context: ./services/mcp-knowledge
+    profiles: ["agents", "all"]
+    environment:
+      JWT_SECRET: ${JWT_SECRET}
+      QDRANT_URL: http://qdrant:6333
+      QDRANT_API_KEY: ${QDRANT_API_KEY}
+      LITELLM_URL: http://litellm:4000
+      LITELLM_API_KEY: ${AGENT_LITELLM_KEY}
+    ports:
+      - "127.0.0.1:28113:8000"
+    networks:
+      - agents-net
+      - obs-net
+    mem_limit: 384m
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8000/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  mcp-actions:
+    build:
+      context: ./services/mcp-actions
+    profiles: ["agents", "all"]
+    environment:
+      JWT_SECRET: ${JWT_SECRET}
+      DATABASE_URL: postgresql://agent_app:${APP_DB_PASSWORD}@postgres:5432/capstone
+    ports:
+      - "127.0.0.1:28114:8000"
+    networks:
+      - agents-net
+      - core-net
+      - obs-net
+    mem_limit: 384m
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8000/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  research-agent:
+    build:
+      context: ./services/research-agent
+    profiles: ["agents", "all"]
+    environment:
+      JWT_SECRET: ${JWT_SECRET}
+      A2A_TOKEN: ${A2A_TOKEN}
+      LITELLM_URL: http://litellm:4000
+      LITELLM_API_KEY: ${RESEARCH_LITELLM_KEY}
+      MCP_KNOWLEDGE_URL: http://mcp-knowledge:8000/mcp
+    ports:
+      - "127.0.0.1:28111:8000"
+    networks:
+      - agents-net
+      - obs-net
+    mem_limit: 384m
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8000/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  sandbox-runner:
+    build:
+      context: ./services/sandbox-runner
+    profiles: ["agents", "all"]
+    environment:
+      SANDBOX_TOKEN: ${SANDBOX_TOKEN}
+      SANDBOX_IMAGE: python:3.12-slim
+      SANDBOX_TIMEOUT_SECONDS: "10"
+      SANDBOX_MEM_LIMIT: 128m
+      SANDBOX_PIDS_LIMIT: "64"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    networks:
+      - sandbox-net
+      - obs-net
+    mem_limit: 384m
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8000/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  agent-api:
+    build:
+      context: ./services/agent-api
+    profiles: ["agents", "all"]
+    environment:
+      JWT_SECRET: ${JWT_SECRET}
+      ANALYST_PASSWORD: ${ANALYST_PASSWORD}
+      VIEWER_PASSWORD: ${VIEWER_PASSWORD}
+      AGENT_DB_URL: postgresql://agent_state:${AGENT_DB_PASSWORD}@postgres:5432/agent
+      LITELLM_URL: http://litellm:4000
+      LITELLM_API_KEY: ${AGENT_LITELLM_KEY}
+      LITELLM_MODEL: llm
+      MCP_DATA_URL: http://mcp-data:8000/mcp
+      MCP_KNOWLEDGE_URL: http://mcp-knowledge:8000/mcp
+      MCP_ACTIONS_URL: http://mcp-actions:8000/mcp
+      SANDBOX_URL: http://sandbox-runner:8000
+      SANDBOX_TOKEN: ${SANDBOX_TOKEN}
+      RESEARCH_AGENT_URL: http://research-agent:8000
+      A2A_TOKEN: ${A2A_TOKEN}
+      LANGFUSE_HOST: http://langfuse-web:3000
+    ports:
+      - "127.0.0.1:28101:8000"
+    networks:
+      - agents-net
+      - sandbox-net
+      - obs-net
+    mem_limit: 512m
+    depends_on:
+      postgres:
+        condition: service_healthy
+      sandbox-runner:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8000/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  # ===========================================================================
+  # OBSERVABILITY PROFILE (owned by Ptuancuong)
+  # ===========================================================================
+  clickhouse:
+    image: clickhouse/clickhouse-server:25.8.33.6-alpine
+    profiles: ["observability", "all"]
+    environment:
+      CLICKHOUSE_DB: default
+      CLICKHOUSE_USER: clickhouse
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD}
+    volumes:
+      - clickhouse_data:/var/lib/clickhouse
+    networks:
+      - obs-net
+    mem_limit: 3g
+    healthcheck:
+      test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://localhost:8123/ping || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+
+  redis:
+    image: redis:7.2.11-alpine
+    profiles: ["observability", "all"]
+    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD}"]
+    volumes:
+      - redis_data:/data
+    networks:
+      - obs-net
+    mem_limit: 256m
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a $${REDIS_PASSWORD} ping | grep PONG"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  langfuse-web:
+    image: langfuse/langfuse:3.227.1
+    profiles: ["observability", "all"]
+    environment:
+      DATABASE_URL: postgresql://langfuse:${LANGFUSE_DB_PASSWORD}@postgres:5432/langfuse
+      NEXTAUTH_URL: http://127.0.0.1:28109
+      NEXTAUTH_SECRET: ${LANGFUSE_NEXTAUTH_SECRET}
+      SALT: ${LANGFUSE_SALT}
+      ENCRYPTION_KEY: ${LANGFUSE_ENCRYPTION_KEY}
+      CLICKHOUSE_URL: http://clickhouse:8123
+      CLICKHOUSE_MIGRATION_URL: clickhouse://clickhouse:9000
+      CLICKHOUSE_USER: clickhouse
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD}
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      REDIS_AUTH: ${REDIS_PASSWORD}
+      LANGFUSE_S3_EVENT_UPLOAD_BUCKET: langfuse
+      LANGFUSE_S3_EVENT_UPLOAD_ENDPOINT: http://minio:9000
+      LANGFUSE_S3_EVENT_UPLOAD_ACCESS_KEY_ID: minioadmin
+      LANGFUSE_S3_EVENT_UPLOAD_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD}
+      LANGFUSE_S3_EVENT_UPLOAD_FORCE_PATH_STYLE: "true"
+    ports:
+      - "127.0.0.1:28109:3000"
+    networks:
+      - obs-net
+      - core-net
+    mem_limit: 3g
+    depends_on:
+      postgres:
+        condition: service_healthy
+      clickhouse:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:3000/api/public/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 15
+
+  langfuse-worker:
+    image: langfuse/langfuse-worker:3.227.1
+    profiles: ["observability", "all"]
+    environment:
+      DATABASE_URL: postgresql://langfuse:${LANGFUSE_DB_PASSWORD}@postgres:5432/langfuse
+      SALT: ${LANGFUSE_SALT}
+      ENCRYPTION_KEY: ${LANGFUSE_ENCRYPTION_KEY}
+      CLICKHOUSE_URL: http://clickhouse:8123
+      CLICKHOUSE_MIGRATION_URL: clickhouse://clickhouse:9000
+      CLICKHOUSE_USER: clickhouse
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD}
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      REDIS_AUTH: ${REDIS_PASSWORD}
+      LANGFUSE_S3_EVENT_UPLOAD_BUCKET: langfuse
+      LANGFUSE_S3_EVENT_UPLOAD_ENDPOINT: http://minio:9000
+      LANGFUSE_S3_EVENT_UPLOAD_ACCESS_KEY_ID: minioadmin
+      LANGFUSE_S3_EVENT_UPLOAD_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD}
+      LANGFUSE_S3_EVENT_UPLOAD_FORCE_PATH_STYLE: "true"
+    networks:
+      - obs-net
+      - core-net
+    mem_limit: 1536m
+    depends_on:
+      postgres:
+        condition: service_healthy
+      clickhouse:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    profiles: ["observability", "all"]
+    ports:
+      - "127.0.0.1:28106:9090"
+    volumes:
+      - ./config/prometheus:/etc/prometheus:ro
+      - prometheus_data:/prometheus
+    networks:
+      - obs-net
+      - agents-net
+      - core-net
+    mem_limit: 512m
+
+  grafana:
+    image: grafana/grafana:12.1.1
+    profiles: ["observability", "all"]
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD}
+    ports:
+      - "127.0.0.1:28105:3000"
+    volumes:
+      - ./config/grafana/provisioning:/etc/grafana/provisioning:ro
+      - grafana_data:/var/lib/grafana
+    networks:
+      - obs-net
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:3000/api/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
