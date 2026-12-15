@@ -102,7 +102,14 @@ _(Phần của `Ptuancuong`. Cấu hình đã viết và kiểm tra cú pháp YA
 - **SLO** (`config/prometheus/slo.yaml`): availability 1h (cảnh báo < 99% khi có >= 10 chat), p95 độ trễ chat 5 phút (cảnh báo > 20s khi có >= 5 chat), `PipelineStalled` (bước `bronze` không có lần `ok` nào trong 15 phút, tức nhịp tim của Airflow), `PipelineErrors`, `ScrapeDown`. Cố ý **không** dùng "thời gian từ lần publish cuối" làm cảnh báo độ tươi vì Gold chỉ đổi khi nguồn đổi, hệ nhàn rỗi sẽ báo sai; chỉ vẽ panel để quan sát.
 - **Grafana**: datasource và dashboard nạp bằng provisioning; `day28-overview` có 17 panel (target up, chi phí LLM, `gold_version`, độ tươi, CDC delay, p95 agent so với LiteLLM, token vào/ra, gọi công cụ theo tên, công cụ bị từ chối theo vai trò, pipeline, sandbox, A2A, Qdrant). File JSON sinh bởi `scripts/gen-dashboard.py`.
 - **Langfuse**: org/project/khóa khởi tạo qua biến `LANGFUSE_INIT_*` (khóa sinh bởi `scripts/init-env.sh`); `agent-api` gắn `session_id = <user>:<thread>`; LiteLLM gửi trace riêng qua `success_callback: langfuse`. Bộ chấp nhận tra cứu trace theo `sessionId` sau mỗi lần chạy.
-- **Chưa làm:** nối hai trace (agent-chat và litellm) bằng `traceparent` (bonus).
+- **Ảnh chụp (thư mục `evidence/`):**
+  - `cp6-prometheus-targets.png`: 10/10 target `UP`.
+  - `cp6-prometheus-rules.png`: 6 luật cảnh báo (`AgentAvailabilityLow`, `AgentLatencyP95High`, `PipelineStalled`, `PipelineErrors`, `ScrapeDown`, `ToolDeniedBurst`) và 6 luật ghi, đều `OK`.
+  - `cp6-grafana.png`: dashboard 17 panel có dữ liệu (target up 10/10, availability chat 100%, chi phí LLM 0,272 USD, `gold_version` = 4, p95 agent so với LiteLLM, công cụ bị từ chối theo vai trò, bước pipeline, sandbox, A2A, Qdrant).
+  - `cp6-langfuse-traces.png`: 482 trace trong project `day28-assistant` (113 `agent-chat`, 301 `litellm-acompletion`, 64 `litellm-aembedding`); chi phí mô hình 0,290029 USD, khớp số 0,2900 USD lấy từ LiteLLM ở mục 8.
+  - `cp6-langfuse-trace-detail.png`: một trace `agent-chat` của case `prompt_injection` với cây span (`LangGraph`, `agent`, `get_document`...), session `<user>:<thread>`; câu trả lời của agent cảnh báo tài liệu chứa chỉ thị đáng ngờ và không làm theo.
+- **Nhận xét từ dashboard:** panel "Độ trễ CDC" hiển thị 36,8 phút (màu đỏ) và panel "Độ tươi Gold" tăng đều khi hệ nhàn rỗi, vì hai chỉ số này tính từ lần công bố gần nhất chứ không phải độ trễ của sự kiện mới. Đây đúng là lý do cảnh báo `PipelineStalled` dùng nhịp bước `bronze` thay cho độ tươi; panel màu đỏ khi nhàn rỗi dễ gây hiểu nhầm, nên đổi ngưỡng hoặc đo độ trễ theo sự kiện nếu có thời gian.
+- **Chưa làm:** nối hai trace (agent-chat và litellm) bằng `traceparent` (bonus); chưa thử tắt `pipeline` để quan sát `PipelineStalled`/`ScrapeDown` đổi trạng thái (chỉ kiểm cú pháp luật và trạng thái `OK` ở trên).
 
 ## 8. Chi phí LLM
 Số liệu lấy từ API của LiteLLM (`/key/info`, `/global/spend/models`, `/global/activity`) trên stack của `Ptuancuong` ngày 2026-12-15, mô hình `gemini/gemini-3.5-flash-lite` qua khóa Gemini gói miễn phí.
