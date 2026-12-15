@@ -5,13 +5,16 @@
 - **Khác biệt so với đặc tả & lý do:**
   - `config/litellm/config.yaml` bổ sung `api_base: os.environ/LLM_API_BASE` để hỗ trợ gateway OpenAI-compatible dùng chung của nhóm (nhưng vẫn tương thích hoàn toàn khi giảng viên đổi `LLM_MODEL` / `LLM_API_KEY` trong `.llm.env`).
   - `Makefile` bổ sung thêm mục tiêu `make test-unit` và `make check` (chạy tách biệt pytest từng service + `docker compose config --quiet` + quét lộ bí mật) để tự kiểm trước khi merge PR.
-  - _(cuongdc03 / Ptuancuong bổ sung khác biệt phần Data / MCP / Observability nếu có)_
+  - **Phần Data (cuongdc03):** thay `minio/minio` bằng `rustfs/rustfs:1.0.7` (S3-compatible, Apache-2.0) vì image MinIO không còn pull được từ Docker Hub/quay.io; giữ tên service `minio` để các tham chiếu không đổi. Bucket `lake`, `artifacts`, `langfuse` do `pipeline` tự tạo lúc khởi động (không dùng `mc`). Thêm service `airflow-init`. `confirmed_total_vnd` = tổng đơn `confirmed` + `paid` (nhất quán Gold, `serving.account_features`, tài liệu `DOC-DATA-03`).
+  - _(Ptuancuong bổ sung khác biệt phần MCP / Observability nếu có)_
 
 ## 2. Môi trường chạy thật (phần Platform / Agent — Nguyễn Minh Phương)
 - **Hệ điều hành & Kernel:** `Linux 6.17.0-40-generic x86_64`
 - **CPU / RAM:** 18 nhân CPU, 15 GiB RAM
 - **Docker & Python:** Docker Engine `29.5.2`, `docker compose` v2, Python `3.12.3`
 - **Runtime sandbox (`sandbox-runner`):** Tự động dò `runsc` (gVisor) qua Docker Engine API; fallback về `runc` cứng hóa đầy đủ cờ (`network_mode=none`, `read_only=True`, `cap_drop=["ALL"]`, `no-new-privileges:true`, user `65534`, `pids_limit=64`, `mem_limit=memswap_limit=128m`, `nano_cpus=500000000`, `tmpfs /tmp` với `noexec,nosuid`, timeout 10s, luôn `remove(force=True)` trong `finally`).
+
+- **Môi trường kiểm chứng phần Data (cuongdc03):** macOS (Darwin 27.0.1) `arm64`, Docker Engine `29.9.3`, Docker Desktop cấp 8 CPU và khoảng 7,7 GiB RAM (đủ cho `postgres, kafka, connect, minio, qdrant, airflow x2, pipeline`, **không đủ** cho `vllm-embedding`/LiteLLM/Langfuse). Image `pipeline` build trên `python:3.12-slim` (arm64).
 
 ## 3. Bảng service (`docker stats`)
 _(Sẽ điền số đo `docker stats` thực tế sau khi tích hợp đủ 22 container ở CP7)_
@@ -27,7 +30,20 @@ _(Sẽ điền số đo `docker stats` thực tế sau khi tích hợp đủ 22 
 - **3 lần chạy `make test` (bộ chấp nhận 10 case):** _(chờ `Ptuancuong` hoàn thiện `tests/acceptance/run_acceptance.py` và chạy tích hợp CP7)_.
 
 ## 5. Bằng chứng dữ liệu
-_(cuongdc03 điền chi tiết replay, delete, contract fail -> Gold giữ nguyên -> publish lại, lineage và đường dẫn file trong `evidence/`)_
+Chạy thật trên Compose (postgres, kafka, Debezium connect, RustFS, qdrant, airflow, pipeline), 2026-12-15. Log đầy đủ: [`evidence/cp3-lakehouse.txt`](../evidence/cp3-lakehouse.txt). DAG `cdc_lakehouse` chạy mỗi phút, `max_active_runs=1`.
+
+| Kịch bản | Thao tác | Kết quả quan sát |
+|---|---|---|
+| Snapshot CDC | Đăng ký connector `capstone-cdc` | `RUNNING`; `bronze/cdc` = **2500** dòng (200 accounts + 2000 orders + 300 credit_requests) |
+| Sửa nguồn -> Gold đổi | `UPDATE crm.accounts SET credit_vnd=150000000 WHERE id='C-1001'` | `bronze rows:1`; `gold_version` 0 -> **1**; `GET /facts/C-1001` `credit_vnd` 191.000.000 -> 150.000.000 |
+| Replay | Gọi `bronze` 2 lần liên tiếp | `changed:false, rows:0`; `bronze/cdc` giữ nguyên `{version:1, rows:2501}` |
+| Contract fail | Đặt `credit_vnd = 900 tỷ` cho khách `sme` (trần 400 triệu) | Run `scheduled__...T07:05` **failed**: `contract_check` failed, `silver_to_gold` và `publish` = `upstream_failed`. `POST /steps/contract` -> **HTTP 422** `accounts_credit_under_segment_cap`. `GET /publication` vẫn `gold_version=1` (không đổi), có 2 file `contracts/quarantine/*.json` |
+| Phục hồi | Sửa lại `credit_vnd = 300 triệu` | Run kế tiếp **success**, `gold_version` = **2**, `/facts/C-1001` = 300.000.000 |
+| Delete | Xóa khách `C-1002` (kèm 9 đơn, 4 yêu cầu vì FK) | `GET /facts/C-1002` = **404**; `gold_version` = 3, 199 dòng; `serving.account_features` còn 199 dòng, không còn `C-1002` |
+| Lineage | `GET /lineage/events` | Sự kiện `START`/`COMPLETE` mỗi bước kèm `outputStatistics.rowCount` (vd. `publish` rowCount 199) |
+
+Hợp đồng dữ liệu: **18** kiểm tra trên Silver (accounts 8, orders 5, credit_requests 5) + **6** cho tài liệu (`data/pipeline/app/contract.yaml`). Metrics `day28_pipeline_steps_total{step,outcome}` tăng theo từng bước.
+Test tự động `data/pipeline/tests/test_pipeline.py` (8 test) cover cùng các bất biến với nguồn Kafka giả.
 
 ## 6. An toàn (phần Agent, RBAC, HITL & Sandbox — Nguyễn Minh Phương)
 - **Ma trận quyền (RBAC 2 lớp):**
@@ -63,11 +79,33 @@ _(Ptuancuong điền chi tiết Prometheus 10/10 targets, SLO rules, Grafana >= 
    - *Hiện tượng:* `docker-compose.yml` ban đầu trỏ `./config/postgres`, `./services/pipeline`, `./dags`, còn PR #1 đặt tại `./data/postgres/init`, `./data/pipeline`, `./data/airflow/dags` và dùng bộ env `LAKE_URI`, `PG_DSN`, `S3_*`, `LITELLM_KEY`.
    - *Nguyên nhân gốc:* Hai thành viên làm song song trước khi chốt đường dẫn thư mục `data/`.
    - *Cách sửa:* Sau khi merge PR #1 vào `main`, đồng bộ lại toàn bộ volume mount, build context và env của `postgres`, `register-cdc`, `airflow-*`, `pipeline` trong `docker-compose.yml` (commit `f2d02c4`) và kiểm tra bằng `docker compose config --quiet`.
-4. _(cuongdc03 / Ptuancuong bổ sung thêm ít nhất 2 lỗi thật đã gặp)_
+4. **Image MinIO không còn pull được (cuongdc03):**
+   - *Hiện tượng:* `docker compose up` báo `pull access denied for minio/minio`; thử `quay.io/minio/minio` trả 401.
+   - *Nguyên nhân gốc:* MinIO ngừng phát hành image công khai trên Docker Hub; tag ghim trong đặc tả không còn tồn tại.
+   - *Cách sửa:* Dùng `rustfs/rustfs:1.0.7` (kiểm tra `/minio/health/live` trả 200, Delta ghi/đọc S3 bình thường), giữ tên service `minio`. Không có `mc` nên `pipeline` tự tạo bucket bằng boto3 lúc khởi động. Healthcheck dùng `curl` (image không có `bash`).
+5. **Hai DAG Airflow bị tạm dừng sẵn (cuongdc03):**
+   - *Hiện tượng:* `airflow dags list` cho `is_paused=True`, `list-runs` trả "No data found", Gold không bao giờ đổi.
+   - *Nguyên nhân gốc:* Airflow mặc định `dags_are_paused_at_creation=True`.
+   - *Cách sửa:* `is_paused_upon_creation=False` trong cả hai DAG; sau đó run chạy mỗi phút và `success`.
+6. **Airflow chưa khởi tạo metadata DB (cuongdc03):**
+   - *Hiện tượng:* compose chỉ chạy `webserver`/`scheduler`, không có bước `db migrate` hay tạo user.
+   - *Nguyên nhân gốc:* thiếu bước khởi tạo một lần trước khi các tiến trình Airflow lên.
+   - *Cách sửa:* thêm service `airflow-init` (`airflow db migrate` + tạo user admin); webserver/scheduler `depends_on: service_completed_successfully`.
+7. **Script init Postgres lỗi `database "capstone" already exists` (cuongdc03):**
+   - *Hiện tượng:* container `postgres` thoát mã 3 ngay lần khởi động đầu, các service phụ thuộc không lên.
+   - *Nguyên nhân gốc:* compose đặt `POSTGRES_DB=capstone` nên entrypoint đã tạo DB, trong khi `00-roles-dbs.sh` lại `CREATE DATABASE capstone`. Lần thử cục bộ đầu tiên không đặt biến này nên không bắt được.
+   - *Cách sửa:* tạo DB có điều kiện (`WHERE NOT EXISTS ... \gexec`).
+8. **Delta Lake không ghi được bảng rỗng (cuongdc03):**
+   - *Hiện tượng:* test xóa dữ liệu fail với `DeltaError: No data source supplied to write command`.
+   - *Nguyên nhân gốc:* `write_deltalake` từ chối lô rỗng, xảy ra khi Silver/Gold rỗng sau khi xóa hết dòng.
+   - *Cách sửa:* `store.overwrite` xử lý riêng: bảng chưa có thì `DeltaTable.create`, đã có thì `delete()` toàn bộ (vẫn tạo version mới).
 
 ## 10. Hạn chế chưa làm / chưa kiểm chứng
 - Phần Platform + Agent/Sandbox đã hoàn thiện code, Dockerfile, cấu hình và unit test (7/7 passed), nhưng **chưa chạy kiểm chứng tích hợp end-to-end 22 container** do đang chờ hoàn thiện nhánh MCP/A2A/Observability và bộ `make test` của `Ptuancuong`.
 - Chưa đo `docker stats` thực tế sau khi dựng toàn bộ 22 container và chưa chạy thử `vllm-embedding` với mô hình tải về trên máy này.
+- **Phần Data:** chưa kiểm chứng tự kiểm CP3 số 5 (tìm kiếm ngữ nghĩa Qdrant "Ai được phê duyệt hạn mức tín dụng?") và bước `docs_embed`, vì cần LiteLLM + `vllm-embedding` mà máy kiểm chứng chỉ có ~7,7 GiB RAM cho Docker. Khi chưa có LiteLLM, task `docs_embed` của DAG `documents_to_qdrant` sẽ đỏ mỗi 5 phút (không ảnh hưởng DAG `cdc_lakehouse`). Code và test đơn vị cho luồng tài liệu (bronze/silver/contract) đã có, phần embed + upsert Qdrant thì chưa chạy thật.
+- **Phần Data:** pipeline giả định mỗi topic Kafka có **1 partition** (đọc partition 0); chưa thử nhiều partition. Chưa đo độ trễ CDC dưới tải; trong lần chạy thật `cdc_delay_seconds` ghi nhận khoảng 7-52 giây tùy chu kỳ DAG 1 phút. Chưa có alert `PipelineStalled` (thuộc phần Observability) nên chưa kiểm tắt `pipeline`.
+- **Phần Data:** `RustFS` thay `MinIO` chưa được thử với Langfuse (event upload S3); cần kiểm khi dựng profile `observability`.
 
 ## 11. Đóng góp từng thành viên (khớp lịch sử git)
 - **Nguyễn Minh Phương (`2A202603997`, `@minhphuong150505`) — Platform + Agent & Sandbox:**
@@ -75,6 +113,8 @@ _(Ptuancuong điền chi tiết Prometheus 10/10 targets, SLO rules, Grafana >= 
   - **PR #2 (`feat/platform`):** Xây dựng `docker-compose.yml` (22 service, 5 network, 4 profile), `Makefile`, `config/litellm/config.yaml`, `scripts/init-env.sh`, `scripts/download-models.sh`, `scripts/provision-litellm-keys.sh`, `.llm.env.example`; review & đồng bộ tích hợp với PR #1 (`cebb849`, `f2d02c4`).
   - **PR #3 (`feat/agent-sandbox`):** Xây dựng `services/sandbox-runner` (4 unit tests) và `services/agent-api` (3 unit tests) theo TDD; hỗ trợ `LLM_API_BASE` trong LiteLLM; bổ sung `make check` (`074aa27`, `a4c90b3`, `8019468`).
 - **Đỗ Cao Cường (`2A202603612`, `@cuongdc03`) — Data & Lakehouse:**
-  - **PR #1 (`data/lakehouse`):** Init SQL 5 DB/roles/pgvector, generator dữ liệu xác định, Debezium connector + register script, pipeline 9 bước + contract YAML + quarantine + lineage (8 unit tests), 2 DAG Airflow.
+  - **PR #1 (`data/lakehouse`, `9495bdc`):** Init SQL 5 DB/roles/pgvector, generator dữ liệu xác định, Debezium connector + register script, pipeline 9 bước + contract YAML + quarantine + lineage (8 unit tests), 2 DAG Airflow.
+  - **PR #4 (`fix/data-integration`):** dựng thật stack data, sửa 5 lỗi tích hợp (RustFS thay MinIO, `airflow-init`, DAG bị pause, init Postgres, seed trong `make up`), thêm `evidence/cp3-lakehouse.txt`.
+  - **PR báo cáo (`docs/report-data`):** điền các mục 1, 2, 5, 9, 10, 11 phần Data.
 - **`@Ptuancuong` — Gateway/MCP/A2A + Observability & Acceptance Tests:**
   - _(Ptuancuong điền Họ tên, MSSV và các PR/commit đã thực hiện)_
