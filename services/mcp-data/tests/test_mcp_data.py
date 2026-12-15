@@ -123,3 +123,20 @@ def test_query_gold_has_version(client):
 def test_get_lineage_has_version(client):
     r = call(client, tok("analyst"), "get_lineage", {"limit": 3})
     assert r.json()["result"]["structuredContent"]["gold_version"] == 42
+
+
+def test_pipeline_timeout_becomes_clear_tool_error(client, monkeypatch):
+    import httpx
+
+    class Slow:
+        def __init__(self, *a, **k): pass
+        async def __aenter__(self): return self
+        async def __aexit__(self, *a): return False
+        async def get(self, *a, **k): raise httpx.ReadTimeout("")
+
+    monkeypatch.undo()  # dùng _pipeline_get thật
+    monkeypatch.setattr(main.httpx, "AsyncClient", Slow)
+    r = call(client, tok("viewer"), "query_gold", {"view": "account_facts", "account_id": "C-1001"})
+    res = r.json()["result"]
+    assert res["isError"] is True
+    assert "không phản hồi kịp" in res["content"][0]["text"]

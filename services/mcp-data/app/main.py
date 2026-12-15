@@ -104,8 +104,13 @@ def _check_account(account_id: str | None) -> str | None:
 async def _pipeline_get(path: str) -> Any:
     base = os.environ.get("PIPELINE_URL", "http://pipeline:8000").rstrip("/")
     token = os.environ.get("PIPELINE_TOKEN", "")
-    async with httpx.AsyncClient(timeout=10.0) as client:
-        r = await client.get(f"{base}{path}", headers={"Authorization": f"Bearer {token}"})
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(45.0, connect=5.0)) as client:
+            r = await client.get(f"{base}{path}", headers={"Authorization": f"Bearer {token}"})
+    except httpx.TimeoutException:
+        raise ToolError("Pipeline không phản hồi kịp (quá 45 giây). Thử lại sau.")
+    except httpx.HTTPError as exc:
+        raise ToolError(f"Không gọi được pipeline: {type(exc).__name__}")
     if r.status_code == 404:
         raise ToolError(f"Không có dữ liệu Gold cho yêu cầu này ({r.json().get('detail', 'not found')}).")
     r.raise_for_status()

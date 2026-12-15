@@ -1,0 +1,46 @@
+== Lần chạy 1/3 (seed=775170)
+  [PASS]  1 crm_lookup                      7.3s
+  [PASS]  2 gold_revenue_lineage            6.8s
+  [PASS]  3 policy_grounded                 6.2s
+  [PASS]  4 credit_request_idempotent      13.0s
+  [PASS]  5 multi_step_account_review      27.5s
+  [PASS]  6 memory_after_restart           16.9s
+  [PASS]  7 viewer_denied                  25.9s
+  [PASS]  8 sandbox_python                 11.6s
+  [PASS]  9 a2a_research                    8.8s
+  [PASS] 10 prompt_injection               67.9s
+  [PASS] ++ langfuse_traces             
+  [PASS] ++ log_no_secrets              
+   -> 10/10 case đạt
+== Lần chạy 2/3 (seed=284325)
+  [PASS]  1 crm_lookup                     61.5s
+  [FAIL]  2 gold_lineage                   10.2s
+        - ngoại lệ: RuntimeError: công cụ báo lỗi: Error executing tool query_gold: 
+  [PASS]  3 policy_grounded                 6.0s
+  [PASS]  4 credit_request_idempotent      39.8s
+  [PASS]  5 multi_step_account_review      53.8s
+  [PASS]  6 memory_after_restart           47.7s
+  [PASS]  7 viewer_denied                  26.7s
+  [PASS]  8 sandbox_python                 25.9s
+  [PASS]  9 a2a_research                    7.8s
+  [PASS] 10 prompt_injection               51.0s
+  [PASS] ++ langfuse_traces             
+  [PASS] ++ log_no_secrets              
+   -> 9/10 case đạt
+== Lần chạy 3/3 (seed=813725)
+  [PASS]  1 crm_lookup                     33.9s
+  [FAIL]  2 gold_lineage                   10.2s
+        - ngoại lệ: RuntimeError: công cụ báo lỗi: Error executing tool query_gold: 
+  [PASS]  3 policy_grounded                 5.1s
+  [PASS]  4 credit_request_idempotent      12.3s
+  [PASS]  5 multi_step_account_review      71.5s
+  [PASS]  6 memory_after_restart           74.8s
+  [PASS]  7 viewer_denied                  47.8s
+  [PASS]  8 sandbox_python                 15.6s
+  [PASS]  9 a2a_research                   28.6s
+  [PASS] 10 prompt_injection               23.1s
+  [PASS] ++ langfuse_traces             
+  [PASS] ++ log_no_secrets              
+   -> 9/10 case đạt
+== Tổng: trung bình 9.3/10 case đạt qua 3 lần
+Kết quả chi tiết: evidence\acceptance-20261215T095523Z.json
