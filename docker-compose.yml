@@ -148,8 +148,12 @@ services:
       - 0.0.0.0
       - --port
       - "8000"
+    environment:
+      # mô hình khai báo max_seq_length=128 (sentence-transformers) nhưng max_position_embeddings=512
+      VLLM_ALLOW_LONG_MAX_MODEL_LEN: "1"
     volumes:
       - ./models:/models:ro
+    shm_size: 1g   # mặc định 64 MiB, vLLM cần >= 160 MiB cho shared-memory broadcast
     networks:
       - models
     mem_limit: 5g
