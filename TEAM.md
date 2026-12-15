@@ -3,7 +3,7 @@
 | Họ tên | MSSV | GitHub | Vai chính | Vai phụ |
 |---|---|---|---|---|
 | _(điền)_ | | `minhphuong150505` | Platform (compose, Makefile, env, LiteLLM, vLLM) + Agent & Sandbox (`agent-api`, `sandbox-runner`) | Tích hợp cuối (`make up`), Báo cáo |
-| _(điền)_ | | `cuongdc03` | Data & Lakehouse (Postgres/pgvector, MinIO, Qdrant, CDC/Kafka/Debezium, Airflow, Delta pipeline, RAG ingest) | Báo cáo phần Data/Lakehouse |
+| Đỗ Cao Cường | 2A202603612 | `cuongdc03` | Data & Lakehouse (Postgres/pgvector, MinIO, Qdrant, CDC/Kafka/Debezium, Airflow, Delta pipeline, RAG ingest) | Báo cáo phần Data/Lakehouse |
 | _(điền)_ | | `Ptuancuong` | Gateway/MCP/A2A (JWT/RBAC, 3 MCP server, `research-agent`) + Observability (Prometheus, Grafana, Langfuse) | Bộ test chấp nhận (`make test`, `make verify`), Báo cáo |
 
 Vai gợi ý (nhóm 3 người gộp bớt, nhóm 6 người tách riêng):
