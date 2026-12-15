@@ -19,7 +19,34 @@
 - **Môi trường kiểm chứng phần Data (cuongdc03):** macOS (Darwin 27.0.1) `arm64`, Docker Engine `29.9.3`, Docker Desktop cấp 8 CPU và khoảng 7,7 GiB RAM (đủ cho `postgres, kafka, connect, minio, qdrant, airflow x2, pipeline`, **không đủ** cho `vllm-embedding`/LiteLLM/Langfuse). Image `pipeline` build trên `python:3.12-slim` (arm64).
 
 ## 3. Bảng service (`docker stats`)
-_(Sẽ điền số đo `docker stats` thực tế sau khi tích hợp đủ 22 container ở CP7)_
+| Service | RAM dùng (MiB) | Giới hạn (MiB) | % giới hạn | CPU |
+|---|---:|---:|---:|---:|
+| vllm-embedding | 2,093 | 5,120 | 40.87% | 1.14% |
+| langfuse-web | 1,135 | 3,072 | 36.94% | 0.68% |
+| airflow-scheduler | 915 | 1,843 | 49.63% | 94.60% |
+| litellm | 894 | 2,048 | 43.66% | 2.01% |
+| clickhouse | 838 | 3,072 | 27.29% | 3.53% |
+| kafka | 630 | 1,228 | 51.34% | 1.03% |
+| airflow-webserver | 470 | 1,843 | 25.48% | 0.16% |
+| connect | 469 | 1,331 | 35.25% | 0.69% |
+| langfuse-worker | 380 | 1,536 | 24.72% | 1.63% |
+| grafana | 254 | 512 | 49.52% | 0.19% |
+| postgres | 194 | 1,024 | 18.96% | 0.62% |
+| pipeline | 188 | 2,048 | 9.20% | 0.11% |
+| minio | 170 | 819 | 20.78% | 0.14% |
+| agent-api | 136 | 512 | 26.62% | 0.33% |
+| prometheus | 110 | 512 | 21.59% | 0.41% |
+| qdrant | 81 | 1,024 | 7.89% | 0.06% |
+| mcp-data | 60 | 384 | 15.60% | 0.10% |
+| mcp-knowledge | 58 | 384 | 15.02% | 0.11% |
+| sandbox-runner | 47 | 384 | 12.34% | 0.09% |
+| research-agent | 41 | 384 | 10.77% | 0.11% |
+| mcp-actions | 41 | 384 | 10.59% | 0.08% |
+| redis | 19 | 256 | 7.53% | 3.71% |
+| **Tổng (22 container đang chạy)** | **9,224 (~9.0 GiB)** | | | |
+
+Đo bằng `docker stats --no-stream` ngày 2026-12-15 trên Docker Desktop (WSL2) cấp 12 GiB RAM, 6 CPU, sau khoảng 1 giờ chạy và vừa xong 3 lần chạy bộ chấp nhận (RAM là số ổn định; CPU chỉ là ảnh chụp tức thời, ví dụ `airflow-scheduler` ở ~95% vì đúng lúc đang chạy DAG mỗi phút). Hai container chạy một lần (`airflow-init`, `register-cdc`) đã thoát nên không có trong bảng. `vllm-embedding` là service lớn nhất; mọi service dưới giới hạn đã đặt. Chưa đo lúc cao điểm hay sau 6 giờ.
+
 
 ## 4. Kết quả kiểm thử
 - **Unit & contract tests (đã chạy thật):**
@@ -143,7 +170,7 @@ _(Phần của `Ptuancuong`. Cấu hình đã viết và kiểm tra cú pháp YA
 ## 10. Hạn chế chưa làm / chưa kiểm chứng
 - Phần Platform + Agent/Sandbox đã hoàn thiện code, Dockerfile, cấu hình và unit test (7/7 passed), nhưng **chưa chạy kiểm chứng tích hợp end-to-end 22 container** do đang chờ hoàn thiện nhánh MCP/A2A/Observability và bộ `make test` của `Ptuancuong`.
 - Phần MCP/A2A/Observability (`Ptuancuong`): chưa chụp ảnh Grafana/Langfuse, chưa thử tắt `pipeline` để kiểm cảnh báo, chưa nối trace agent với trace LiteLLM bằng `traceparent`. Tên metric LiteLLM trong dashboard dựa theo tài liệu, một số panel có thể trống. Cấu hình `/mcp` của LiteLLM mới ở mức khai báo, `agent-api` gọi thẳng 3 MCP server. Bộ chấp nhận chạy trên Gemini gói free (15 yêu cầu/phút) nên thời gian từng case dao động mạnh.
-- Chưa đo `docker stats` thực tế sau khi dựng toàn bộ 22 container và chưa chạy thử `vllm-embedding` với mô hình tải về trên máy này.
+- `docker stats` mới đo một lần khi hệ gần nhàn rỗi (mục 3), chưa đo lúc cao điểm hay sau 6 giờ.
 - **Phần Data:** tự kiểm CP3 số 5 và bước `docs_embed` đã chạy thật sau khi nâng Docker lên ~15,6 GiB (xem mục 5). Chưa kiểm: chất lượng truy hồi ngoài vài câu hỏi mẫu, và MCP `search_documents` gọi qua LiteLLM bằng virtual key riêng (thuộc phần Gateway/MCP). Khi LiteLLM chưa chạy, task `docs_embed` của DAG `documents_to_qdrant` sẽ đỏ mỗi 5 phút (không ảnh hưởng DAG `cdc_lakehouse`).
 - **Phần Data:** pipeline giả định mỗi topic Kafka có **1 partition** (đọc partition 0); chưa thử nhiều partition. Chưa đo độ trễ CDC dưới tải; trong lần chạy thật `cdc_delay_seconds` ghi nhận khoảng 7-52 giây tùy chu kỳ DAG 1 phút. Chưa có alert `PipelineStalled` (thuộc phần Observability) nên chưa kiểm tắt `pipeline`.
 - **Phần Data:** `RustFS` thay `MinIO` chưa được thử với Langfuse (event upload S3); cần kiểm khi dựng profile `observability`.
