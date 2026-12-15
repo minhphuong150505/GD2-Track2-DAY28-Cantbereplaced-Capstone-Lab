@@ -334,6 +334,7 @@ services:
       LITELLM_URL: http://litellm:4000
       LITELLM_KEY: ${LITELLM_MASTER_KEY}
       DOCS_PATH: /data/documents.json
+      CONNECT_URL: http://connect:8083
     volumes:
       - ./data/generated:/data:ro
     ports:

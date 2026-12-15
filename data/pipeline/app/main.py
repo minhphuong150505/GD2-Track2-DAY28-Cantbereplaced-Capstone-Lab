@@ -1,12 +1,17 @@
-import hmac
+import hmac, os
 import duckdb
 from fastapi import FastAPI, Header, HTTPException, Depends
 from fastapi.responses import JSONResponse, Response
 from prometheus_client import Counter, Gauge, generate_latest, CONTENT_TYPE_LATEST
 from pydantic import BaseModel
-from . import config as C, store, steps
+from . import config as C, store, steps, watchdog
 
 app = FastAPI(title="day28-pipeline")
+
+@app.on_event("startup")
+def start_watchdog():
+    if C.PG_DSN and os.environ.get("CDC_WATCHDOG", "1") == "1":
+        watchdog.start(C.PG_DSN)
 
 @app.on_event("startup")
 def ensure_buckets():
@@ -28,6 +33,8 @@ STEPS_TOTAL = Counter("day28_pipeline_steps_total", "Số lần chạy bước",
 G_VER = Gauge("day28_pipeline_gold_version", "Phiên bản Gold đã công bố")
 G_PUB = Gauge("day28_pipeline_published_seconds", "Giây kể từ lần công bố gần nhất")
 G_DELAY = Gauge("day28_pipeline_cdc_delay_seconds", "Độ trễ CDC")
+G_WD = Gauge("day28_cdc_watchdog_restarts", "Số lần watchdog giải phóng slot Debezium bị kẹt")
+G_HB = Gauge("day28_cdc_heartbeat_age_seconds", "Tuổi của heartbeat Debezium (ops.heartbeat)")
 CONTRACT_FAIL = Counter("day28_pipeline_contract_failures_total", "Check contract vi phạm", ["check"])
 
 def auth(authorization: str = Header(default="")):
@@ -112,6 +119,9 @@ def metrics():
         G_VER.set(m["gold_version"])
         from datetime import datetime
         G_PUB.set(max(0, time.time() - datetime.fromisoformat(m["published_at"]).timestamp()))
+    G_WD.set(watchdog.STATE["restarts"])
+    if watchdog.STATE["last_age"] is not None:
+        G_HB.set(watchdog.STATE["last_age"])
     try:
         G_DELAY.set(steps.cdc_delay())
     except Exception:

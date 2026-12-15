@@ -1,0 +1,24 @@
+CP2 · Dữ liệu và CDC — đo thật 2026-12-15 (Docker Compose, volume rỗng, thứ tự như `make up`: core -> seed -> connect)
+
+[Bộ sinh dữ liệu xác định]
+  python3 data/generator/generate.py --out A ; python3 data/generator/generate.py --out B
+  seed=28 docs=43 sha256=7a776561bbf6d311bc9c4b2dee983bfc328356606ba3355f0af7f14819bc1cde (cả hai lần)
+  cmp seed.sql, documents.json giữa A và B: byte giống hệt.
+  --seed 7 -> sha256=982a92909efeca899f69af406392f7cf66c90dd6f0f06e63f834653109aca25c (khác seed 28, đúng kỳ vọng).
+  Nạp Postgres: crm.accounts 200, erp.orders 2000, erp.credit_requests 300. Tài liệu: 43 (có DOC-VENDOR-07 độc).
+
+[Debezium]
+  Connector capstone-cdc: RUNNING, task RUNNING (đăng ký bằng register-cdc, thoát mã 0).
+  Snapshot vào Kafka (kafka-get-offsets, partition 0):
+    vin.crm.accounts:0:200   vin.erp.orders:0:2000   vin.erp.credit_requests:0:300
+  Mỗi topic chỉ có 1 partition (xác nhận giả định của pipeline: đọc partition 0).
+
+[Tự kiểm CP2: sửa credit_vnd -> thấy sự kiện trong vài giây]
+  UPDATE crm.accounts SET credit_vnd=credit_vnd+1000000 WHERE id='C-1001'
+  offset vin.crm.accounts 200 -> 201 sau 1,14 s.
+  (Kịch bản chaos S1 đo thêm 3 lần: 1,08 s / 0,82 s / 2,51 s; xem evidence/chaos-data.txt)
+
+[Yêu cầu hạn mức do agent tạo chảy về Gold]
+  Chèn qua role agent_app đúng kiểu mcp-actions (id R-<sha256(key)[:12]+100000> = R-11673003535685, khóa agent-demo-key-0001).
+  Gửi lại cùng khóa: vẫn 1 dòng (UNIQUE idempotency_key). Mã R-... dài qua envelope bronze, quarantine = 0.
+  C-1005: open_requests 1 -> 2 trong GET /facts/C-1005 và serving.account_features sau ~50 s, gold_version 1 -> 2.

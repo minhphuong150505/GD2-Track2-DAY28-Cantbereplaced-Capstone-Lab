@@ -1,0 +1,51 @@
+CHAOS data plane · 2026-12-15 23:45:53 +0700 · tắt dịch vụ 60s · burst 1500 dòng
+
+=== S0 baseline: hội tụ trước khi bắt đầu
+  hội tụ sau 0.2s; nguồn vs serving khác nhau 0 dòng; gold_version=0
+
+=== S1 độ trễ CDC (3 lần): sửa nguồn -> thấy trong Kafka -> Gold/serving khớp
+  lần 1: C-1029 -> Kafka sau 2.23s, Gold/serving khớp sau 12.1s
+  lần 2: C-1191 -> Kafka sau 0.82s, Gold/serving khớp sau 60.6s
+  lần 3: C-1034 -> Kafka sau 0.86s, Gold/serving khớp sau 58.1s
+
+=== S2 tắt `pipeline` 60s trong lúc nguồn vẫn ghi
+  đã tắt pipeline, ghi 9 thay đổi vào nguồn
+  cuối giai đoạn tắt: nguồn vs serving lệch 18 dòng (lệch là đúng, hệ đang bị chặn)
+  bật lại: pipeline sẵn sàng sau 2.0s; hội tụ sau 9.6s kể từ khi bật; tổng 11.8s
+
+=== S3 tắt `connect` (Debezium) 60s trong lúc nguồn vẫn ghi
+  đã tắt connect, ghi 9 thay đổi vào nguồn
+  cuối giai đoạn tắt: nguồn vs serving lệch 18 dòng (lệch là đúng, hệ đang bị chặn)
+  bật lại: connect sẵn sàng sau 10.1s; hội tụ sau 34.8s kể từ khi bật; tổng 45.1s
+
+=== S4 tắt `kafka` 60s trong lúc nguồn vẫn ghi (Debezium giữ WAL, không có Kafka để gửi)
+  đã tắt kafka, ghi 9 thay đổi
+  trạng thái connector khi Kafka tắt: ('RUNNING', ['RUNNING'])
+  kafka sẵn sàng sau 3.5s; connector RUNNING lại sau 0.0s (tự phục hồi); hội tụ sau 176.0s kể từ khi bật kafka
+
+=== S5 tải: đổi 1500 dòng đơn hàng trong 1 transaction
+  ghi nguồn 0.09s; Gold/serving hội tụ sau 59.8s (tính từ lúc commit)
+
+=== KIỂM CUỐI
+  nguồn vs serving lệch: 0 dòng (cần 0)
+  bronze/cdc (tổng dòng, số (topic,offset) khác nhau): (4039, 4039)  -> hai số phải bằng nhau (không trùng)
+  quarantine/bronze: {'version': -1, 'rows': 0}
+  watchdog đã giải phóng slot Debezium: 1.0 lần
+  gold_version cuối = 7, cdc_delay_seconds = 57.2
+  KẾT LUẬN: ĐẠT, không mất và không trùng dữ liệu sau các sự cố
+
+--- Ghi chú đo kèm (không do script in ra) ---
+Phép thử nhàn rỗi trước khi chạy chaos: để hệ chạy 6 phút không làm gì -> day28_cdc_watchdog_restarts = 0 (đầu) và 0 (sau 6 phút);
+  topic __debezium-heartbeat.vin tăng đều (offset 36 sau ~6 phút).
+Thời gian "Gold/serving khớp" ~58-60 s ở S1/S5 chủ yếu là chu kỳ DAG cdc_lakehouse (mỗi phút); sự kiện vào Kafka sau 0,8-2,5 s.
+Watchdog chữa 1 lần trong cả kịch bản (đúng lúc Kafka sự cố, S4).
+
+Lịch sử 3 bản (đều chạy chaos đầy đủ trên volume rỗng):
+  1. Không watchdog (evidence/chaos-data-before-fix.txt): S4 KHÔNG hội tụ trong 420 s, S5 không hội tụ; connector báo RUNNING nhưng kẹt
+     ("replication slot day28_slot is active for PID ...", vòng lặp vô hạn). Kết thúc walsender thủ công + restart connector qua REST
+     (Kafka đã lên) -> sự kiện chảy lại sau 9 s.
+  2. Watchdog chỉ dựa heartbeat DB: chữa khi Kafka còn tắt -> task mới giữ producer hỏng; heartbeat DB vẫn khỏe (2 s) trong khi sự kiện
+     dữ liệu không đi -> không bắt được; cần chữa thủ công.
+  3. Watchdog dựa lag LSN của slot: chạy được S4 nhưng báo giả khi nhàn rỗi (restart connector mỗi ~2 phút, 3 -> 6 lần trong 6 phút) vì
+     WAL của DB khác (Airflow) làm lag tăng đều. Bỏ.
+  4. Bản cuối (heartbeat DB + offset topic heartbeat Debezium, chỉ chữa khi Kafka lên): bảng trên, ĐẠT, 0 báo giả khi nhàn rỗi.

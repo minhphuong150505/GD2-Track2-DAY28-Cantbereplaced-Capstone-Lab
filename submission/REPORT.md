@@ -76,6 +76,13 @@ Chạy thật trên Compose (postgres, kafka, Debezium connect, RustFS, qdrant, 
 | Delete | Xóa khách `C-1002` (kèm 9 đơn, 4 yêu cầu vì FK) | `GET /facts/C-1002` = **404**; `gold_version` = 3, 199 dòng; `serving.account_features` còn 199 dòng, không còn `C-1002` |
 | Tìm kiếm ngữ nghĩa (tự kiểm 5, Docker ~15,6 GiB) | Embed câu hỏi qua LiteLLM alias `embed` (vLLM, **384 chiều**), Qdrant `docs` = **43 điểm**, cosine, lọc `min_role` trong truy vấn | "Ai được phê duyệt hạn mức tín dụng?" -> top-1 **DOC-CREDIT-05** (0,764), tiếp theo DOC-CREDIT-02, DOC-CREDIT-01. Viewer không thấy `DOC-CREDIT-06` (min_role=analyst); analyst thấy nó ở top-1 (0,743) với cùng câu hỏi |
 | Lineage | `GET /lineage/events` | Sự kiện `START`/`COMPLETE` mỗi bước kèm `outputStatistics.rowCount` (vd. `publish` rowCount 199) |
+| Yêu cầu do agent tạo chảy về Gold | Chèn qua role `agent_app` đúng kiểu `mcp-actions` (mã `R-<hash+100000>`), gửi lại cùng khóa | Chỉ 1 dòng (UNIQUE `idempotency_key`); sau ~50 s `open_requests` của C-1005 từ 1 lên 2 ở `/facts` và `serving.account_features`, `gold_version` 1 -> 2, quarantine 0 (`evidence/cp2-cdc.txt`) |
+| Chaos: tắt `pipeline` 60 s | Ghi 9 thay đổi lúc đang tắt | Hội tụ **6-10 s** sau khi bật lại, 0 dòng lệch (`evidence/chaos-data.txt`) |
+| Chaos: tắt `connect` 60 s | Ghi 9 thay đổi lúc đang tắt | Hội tụ **35-41 s** sau khi bật lại (Debezium đọc tiếp từ slot, không mất sự kiện) |
+| Chaos: tắt `kafka` 60 s | Ghi 9 thay đổi lúc đang tắt | **Bản chưa sửa: KHÔNG hội tụ** (>420 s, connector báo `RUNNING` nhưng kẹt giữ slot). **Bản có watchdog: hội tụ 176 s**, watchdog chữa đúng 1 lần (xem mục 9, lỗi 16) |
+| Chaos: tải 1500 dòng trong 1 transaction | Đổi 1500 đơn một lần | Gold/serving khớp sau **~60 s** (chu kỳ DAG), 0 lệch |
+| Độ trễ CDC (3 lần) | Sửa `credit_vnd` | Thấy trong Kafka sau **0,8-2,5 s**; Gold/serving khớp sau ~12-62 s (chu kỳ DAG mỗi phút) |
+| Toàn vẹn sau chaos | So nguồn với `serving.account_features`; đếm `(topic, offset)` ở Bronze | Lệch **0 dòng**; Bronze 4039 dòng = 4039 cặp khác nhau (không trùng); quarantine 0
 
 Hợp đồng dữ liệu: **18** kiểm tra trên Silver (accounts 8, orders 5, credit_requests 5) + **6** cho tài liệu (`data/pipeline/app/contract.yaml`). Metrics `day28_pipeline_steps_total{step,outcome}` tăng theo từng bước.
 Test tự động `data/pipeline/tests/test_pipeline.py` (8 test) cover cùng các bất biến với nguồn Kafka giả.
@@ -185,13 +192,23 @@ Số liệu lấy từ API của LiteLLM (`/key/info`, `/global/spend/models`, `
 14. **`mcp` 2.x làm gãy import `FastMCP`; test MCP lỗi `run() can only be called once` (Ptuancuong):**
     - *Cách sửa:* ghim `mcp==1.30.0`; dùng một `TestClient` theo scope module và monkeypatch phụ thuộc theo từng test.
 15. **Bộ chấp nhận: vài kiểm tra mong manh (Ptuancuong):** case 9 chọn tài liệu "top 1" không đúng chủ đề trần hạn mức, đổi sang chọn tài liệu có từ "trần" và số tiền; `subprocess` trên Windows giải mã cp1252 làm lỗi, đặt `encoding="utf-8"`.
+16. **Debezium kẹt vô hạn sau khi Kafka tắt rồi bật lại (cuongdc03, tìm ra nhờ chaos):**
+    - *Hiện tượng:* tắt Kafka 60 s rồi bật lại, dữ liệu không bao giờ hội tụ (>420 s) dù `GET /connectors/.../status` báo `RUNNING`; burst 1500 dòng sau đó cũng không có sự kiện nào trong Kafka (offset `orders` đứng yên). Log: `replication slot "day28_slot" is active for PID ...` lặp vô hạn.
+    - *Nguyên nhân gốc:* Connect đóng producer khi mất Kafka, Debezium tự khởi động lại task nhưng walsender cũ vẫn giữ slot nên task mới không lấy được slot. Restart qua REST không gỡ vì walsender cũ vẫn còn. Không mất dữ liệu: slot giữ nguyên vị trí (kết thúc walsender + restart connector khi Kafka đã lên -> sự kiện chảy lại sau 9 s, đo thật).
+    - *Cách sửa:* watchdog trong dịch vụ `pipeline` (`data/pipeline/app/watchdog.py`): khi Kafka đang lên mà heartbeat DB (`ops.heartbeat`, Debezium cập nhật mỗi 10 s) cũ >= 90 s, hoặc offset topic `__debezium-heartbeat.vin` đứng yên >= 90 s, thì kết thúc walsender rồi restart connector qua REST (cooldown 120 s). Chạy lại chaos: S4 hội tụ 176 s, 0 lệch, 0 trùng.
+17. **Hai bản watchdog đầu sai (cuongdc03):**
+    - *Bản 1 (chỉ dựa tuổi heartbeat DB, chữa ngay cả khi Kafka còn tắt):* task mới giữ producer hỏng; và heartbeat DB vẫn khỏe (2 s) trong khi sự kiện dữ liệu không đi nên không bắt được ca kẹt.
+    - *Bản 2 (dựa lag LSN của slot):* báo giả khi nhàn rỗi, restart connector mỗi ~2 phút (restarts 3 -> 6 trong 6 phút) vì WAL của DB khác (Airflow) làm lag tăng đều và Debezium không xác nhận LSN lúc nhàn rỗi. Phát hiện nhờ thêm phép thử nhàn rỗi.
+    - *Bản cuối:* tín hiệu là offset topic heartbeat Debezium (đi qua cùng đường producer với sự kiện dữ liệu), chỉ chữa khi Kafka lên; phép thử nhàn rỗi 6 phút cho 0 lần hành động.
+18. **Kịch bản chaos ban đầu có đo sai (cuongdc03):** lần đo độ trễ đầu ghi "Kafka sau None" vì `UPDATE` bị điều kiện trần hạn mức của `sme` chặn (không đổi dòng nào) nên không có sự kiện; sửa script chọn khách còn chỗ dưới trần và dùng `RETURNING`. Cũng đo thử sai ở lần đầu kiểm yêu cầu do agent tạo: vòng chờ dừng ngay vì C-1005 đã có sẵn 1 yêu cầu mở, nên làm lại với điều kiện chờ `open_requests = 2`.
 
 ## 10. Hạn chế chưa làm / chưa kiểm chứng
 - Phần Platform + Agent/Sandbox đã hoàn thiện code, Dockerfile, cấu hình và unit test (7/7 passed), nhưng **chưa chạy kiểm chứng tích hợp end-to-end 22 container** do đang chờ hoàn thiện nhánh MCP/A2A/Observability và bộ `make test` của `Ptuancuong`.
 - Phần MCP/A2A/Observability (`Ptuancuong`): chưa chụp ảnh Grafana/Langfuse, chưa thử tắt `pipeline` để kiểm cảnh báo, chưa nối trace agent với trace LiteLLM bằng `traceparent`. Tên metric LiteLLM trong dashboard dựa theo tài liệu, một số panel có thể trống. Cấu hình `/mcp` của LiteLLM mới ở mức khai báo, `agent-api` gọi thẳng 3 MCP server. Bộ chấp nhận chạy trên Gemini gói free (15 yêu cầu/phút) nên thời gian từng case dao động mạnh.
 - `docker stats` mới đo một lần khi hệ gần nhàn rỗi (mục 3), chưa đo lúc cao điểm hay sau 6 giờ.
 - **Phần Data:** tự kiểm CP3 số 5 và bước `docs_embed` đã chạy thật sau khi nâng Docker lên ~15,6 GiB (xem mục 5). Chưa kiểm: chất lượng truy hồi ngoài vài câu hỏi mẫu, và MCP `search_documents` gọi qua LiteLLM bằng virtual key riêng (thuộc phần Gateway/MCP). Khi LiteLLM chưa chạy, task `docs_embed` của DAG `documents_to_qdrant` sẽ đỏ mỗi 5 phút (không ảnh hưởng DAG `cdc_lakehouse`).
-- **Phần Data:** pipeline giả định mỗi topic Kafka có **1 partition** (đọc partition 0); chưa thử nhiều partition. Chưa đo độ trễ CDC dưới tải; trong lần chạy thật `cdc_delay_seconds` ghi nhận khoảng 7-52 giây tùy chu kỳ DAG 1 phút. Chưa có alert `PipelineStalled` (thuộc phần Observability) nên chưa kiểm tắt `pipeline`.
+- **Phần Data:** pipeline giả định mỗi topic Kafka có **1 partition** (đã xác nhận bằng `kafka-get-offsets`: chỉ partition 0); chưa thử nhiều partition. Độ trễ CDC đã đo (mục 5): Kafka 0,8-2,5 s, Gold 12-60 s do DAG chạy mỗi phút; **chưa** đo tải kéo dài hay tải lớn hơn 1500 dòng/transaction.
+- **Phần Data:** sau sự cố Kafka hệ cần ~3 phút để hội tụ (chờ watchdog 90 s + Debezium khởi động lại + chu kỳ DAG); watchdog chỉ chữa kiểu kẹt đã gặp (giữ slot sau khi mất Kafka), chưa thử mất Postgres hay nhiều sự cố chồng nhau. Watchdog nằm trong dịch vụ `pipeline` nên khi `pipeline` tắt thì không có ai chữa. `ingest` có `pg_signal_backend` để làm việc này (quyền rộng hơn mức tối thiểu).
 - **Phần Data:** `RustFS` thay `MinIO` chưa được thử với Langfuse (event upload S3); cần kiểm khi dựng profile `observability`.
 
 ## 11. Đóng góp từng thành viên (khớp lịch sử git)
@@ -203,6 +220,8 @@ Số liệu lấy từ API của LiteLLM (`/key/info`, `/global/spend/models`, `
   - **PR #1 (`data/lakehouse`, `9495bdc`):** Init SQL 5 DB/roles/pgvector, generator dữ liệu xác định, Debezium connector + register script, pipeline 9 bước + contract YAML + quarantine + lineage (8 unit tests), 2 DAG Airflow.
   - **PR #4 (`fix/data-integration`):** dựng thật stack data, sửa 5 lỗi tích hợp (RustFS thay MinIO, `airflow-init`, DAG bị pause, init Postgres, seed trong `make up`), thêm `evidence/cp3-lakehouse.txt`.
   - **PR báo cáo (`docs/report-data`):** điền các mục 1, 2, 5, 9, 10, 11 phần Data.
+  - **PR #9 (`perf/pipeline-gold-cache`):** cache bảng Gold theo version Delta cho API đọc (đọc 13,0 ms -> 5,3 ms).
+  - **PR chaos (`test/data-chaos`):** `data/chaos/run_chaos.py` (6 kịch bản có số đo), phát hiện và sửa lỗi Debezium kẹt sau sự cố Kafka bằng watchdog, heartbeat Debezium, `evidence/cp2-cdc.txt`, `evidence/chaos-data*.txt`.
 - **`@Ptuancuong` — Gateway/MCP/A2A + Observability & Acceptance Tests:**
   - Phạm Tuấn Cường (`2A202603584`). Làm: `services/mcp-data`, `services/mcp-knowledge`, `services/mcp-actions` (JWT/RBAC 2 lớp, idempotency, lọc vai trò trong Qdrant), `services/research-agent` (A2A), `config/prometheus`, `config/grafana`, tích hợp Langfuse (compose, `scripts/init-env.sh`, LiteLLM callback), `tests/acceptance/run_acceptance.py`, `scripts/verify.sh`, mục tiêu `make test3`/`make check-shared`.
   - _(Điền số PR/commit sau khi mở PR.)_
