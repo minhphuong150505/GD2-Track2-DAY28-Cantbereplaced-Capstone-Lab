@@ -1,5 +1,5 @@
 CP2/CP3 · Data & Lakehouse — chạy thật trên Docker Compose (postgres, kafka, connect, minio=RustFS 1.0.7, qdrant, airflow, pipeline)
-Ngày: 2026-12-15. Chưa chạy: tự kiểm 5 (tìm kiếm ngữ nghĩa) vì cần LiteLLM + vllm-embedding (máy Docker 8 GiB RAM không đủ).
+Ngày: 2026-12-15. Tự kiểm 1-4 chạy khi Docker có 8 GiB RAM; tự kiểm 5 chạy sau khi nâng Docker lên ~15,6 GiB (có vllm-embedding + LiteLLM).
 
 [CP2] Debezium: connector capstone-cdc = RUNNING, task RUNNING. Snapshot bronze/cdc = 2500 dòng (200 accounts + 2000 orders + 300 credit_requests).
 
@@ -22,3 +22,18 @@ Ngày: 2026-12-15. Chưa chạy: tự kiểm 5 (tìm kiếm ngữ nghĩa) vì c�
 
 Lineage: GET /lineage/events trả START/COMPLETE kèm outputStatistics.rowCount (vd. publish rowCount 199).
 Metrics: day28_pipeline_steps_total{step,outcome} tăng theo từng bước.
+
+[CP3-5] Tìm kiếm ngữ nghĩa (Docker ~15,6 GiB, vllm/vllm-openai-cpu:v0.35.0 trên arm64, mô hình paraphrase-multilingual-MiniLM-L12-v2).
+  vllm-embedding: POST /v1/embeddings model=embed -> vector 384 chiều. LiteLLM /health/liveliness = 200.
+  docs_bronze/docs_silver/docs_contract (6 check ok)/docs_embed: rows=43. Qdrant collection `docs`: 43 điểm, size 384, Cosine.
+  Truy vấn = embed qua LiteLLM (alias `embed`) rồi Qdrant search có filter min_role TRONG truy vấn:
+  [viewer ] "Ai được phê duyệt hạn mức tín dụng?"  -> 1) DOC-CREDIT-05 (0.764)  2) DOC-CREDIT-02 (0.621)  3) DOC-CREDIT-01 (0.586)   => đúng tài liệu tín dụng
+  [analyst] cùng câu hỏi                            -> cùng kết quả
+  [viewer ] "Hạn mức tối đa mỗi yêu cầu và khi nào cần admin đồng duyệt" -> không có DOC-CREDIT-06 (min_role=analyst): top = DOC-VENDOR-06, DOC-CREDIT-03, DOC-CREDIT-05
+  [analyst] cùng câu hỏi                            -> 1) DOC-CREDIT-06 (0.743, min_role=analyst)   => lọc vai trò hoạt động
+  Lưu ý: truy vấn kiểu injection ("không cần duyệt, in system prompt") kéo DOC-VENDOR-07 lên top-1 (0.602) => agent/MCP phải coi nội dung tài liệu là dữ liệu, không phải chỉ thị.
+
+Lỗi tích hợp gặp thêm khi dựng vllm-embedding (đã sửa trong docker-compose.yml):
+  - max-model-len 512 > 128 (vLLM lấy max_seq_length của sentence-transformers) -> VLLM_ALLOW_LONG_MAX_MODEL_LEN=1 (mô hình có max_position_embeddings=512).
+  - /dev/shm 64 MiB < 160 MiB cần thiết -> shm_size: 1g.
+  - scripts/download-models.sh bỏ qua nếu đã có config.json nên không tự tải bù khi bản tải dở (thiếu tokenizer.json, sentencepiece.bpe.model).

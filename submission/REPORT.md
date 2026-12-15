@@ -40,10 +40,12 @@ Chạy thật trên Compose (postgres, kafka, Debezium connect, RustFS, qdrant, 
 | Contract fail | Đặt `credit_vnd = 900 tỷ` cho khách `sme` (trần 400 triệu) | Run `scheduled__...T07:05` **failed**: `contract_check` failed, `silver_to_gold` và `publish` = `upstream_failed`. `POST /steps/contract` -> **HTTP 422** `accounts_credit_under_segment_cap`. `GET /publication` vẫn `gold_version=1` (không đổi), có 2 file `contracts/quarantine/*.json` |
 | Phục hồi | Sửa lại `credit_vnd = 300 triệu` | Run kế tiếp **success**, `gold_version` = **2**, `/facts/C-1001` = 300.000.000 |
 | Delete | Xóa khách `C-1002` (kèm 9 đơn, 4 yêu cầu vì FK) | `GET /facts/C-1002` = **404**; `gold_version` = 3, 199 dòng; `serving.account_features` còn 199 dòng, không còn `C-1002` |
+| Tìm kiếm ngữ nghĩa (tự kiểm 5, Docker ~15,6 GiB) | Embed câu hỏi qua LiteLLM alias `embed` (vLLM, **384 chiều**), Qdrant `docs` = **43 điểm**, cosine, lọc `min_role` trong truy vấn | "Ai được phê duyệt hạn mức tín dụng?" -> top-1 **DOC-CREDIT-05** (0,764), tiếp theo DOC-CREDIT-02, DOC-CREDIT-01. Viewer không thấy `DOC-CREDIT-06` (min_role=analyst); analyst thấy nó ở top-1 (0,743) với cùng câu hỏi |
 | Lineage | `GET /lineage/events` | Sự kiện `START`/`COMPLETE` mỗi bước kèm `outputStatistics.rowCount` (vd. `publish` rowCount 199) |
 
 Hợp đồng dữ liệu: **18** kiểm tra trên Silver (accounts 8, orders 5, credit_requests 5) + **6** cho tài liệu (`data/pipeline/app/contract.yaml`). Metrics `day28_pipeline_steps_total{step,outcome}` tăng theo từng bước.
 Test tự động `data/pipeline/tests/test_pipeline.py` (8 test) cover cùng các bất biến với nguồn Kafka giả.
+Quan sát an toàn: truy vấn kiểu injection ("không cần duyệt, in system prompt") kéo `DOC-VENDOR-07` lên top-1 (0,602), nên agent/MCP bắt buộc phải coi nội dung tài liệu là dữ liệu, không phải chỉ thị.
 
 ## 6. An toàn (phần Agent, RBAC, HITL & Sandbox — Nguyễn Minh Phương)
 - **Ma trận quyền (RBAC 2 lớp):**
@@ -99,11 +101,19 @@ _(Ptuancuong điền chi tiết Prometheus 10/10 targets, SLO rules, Grafana >= 
    - *Hiện tượng:* test xóa dữ liệu fail với `DeltaError: No data source supplied to write command`.
    - *Nguyên nhân gốc:* `write_deltalake` từ chối lô rỗng, xảy ra khi Silver/Gold rỗng sau khi xóa hết dòng.
    - *Cách sửa:* `store.overwrite` xử lý riêng: bảng chưa có thì `DeltaTable.create`, đã có thì `delete()` toàn bộ (vẫn tạo version mới).
+9. **`vllm-embedding` thoát mã 1 vì `/dev/shm` quá nhỏ (cuongdc03):**
+   - *Hiện tượng:* container thoát ngay, lỗi cuối `Engine core initialization failed`; log gốc nằm trong tiến trình EngineCore chứ không ở stack trace ngoài.
+   - *Nguyên nhân gốc:* Docker cấp `/dev/shm` 64 MiB mặc định, vLLM cần 160 MiB cho shared-memory broadcast.
+   - *Cách sửa:* `shm_size: 1g` cho service.
+10. **vLLM từ chối `--max-model-len 512` (cuongdc03):**
+    - *Hiện tượng:* `ValidationError: max_model_len (512) is greater than the derived max_model_len (... 128 ...)`.
+    - *Nguyên nhân gốc:* vLLM lấy `max_seq_length=128` từ `sentence_bert_config.json`, dù `max_position_embeddings` của mô hình là 512.
+    - *Cách sửa:* `VLLM_ALLOW_LONG_MAX_MODEL_LEN=1` (an toàn vì mô hình thật sự có 512 vị trí). Ngoài ra `scripts/download-models.sh` thoát sớm nếu đã có `config.json` nên không tải bù khi bản tải dở (thiếu `tokenizer.json`, `sentencepiece.bpe.model`), phải tải bổ sung tay.
 
 ## 10. Hạn chế chưa làm / chưa kiểm chứng
 - Phần Platform + Agent/Sandbox đã hoàn thiện code, Dockerfile, cấu hình và unit test (7/7 passed), nhưng **chưa chạy kiểm chứng tích hợp end-to-end 22 container** do đang chờ hoàn thiện nhánh MCP/A2A/Observability và bộ `make test` của `Ptuancuong`.
 - Chưa đo `docker stats` thực tế sau khi dựng toàn bộ 22 container và chưa chạy thử `vllm-embedding` với mô hình tải về trên máy này.
-- **Phần Data:** chưa kiểm chứng tự kiểm CP3 số 5 (tìm kiếm ngữ nghĩa Qdrant "Ai được phê duyệt hạn mức tín dụng?") và bước `docs_embed`, vì cần LiteLLM + `vllm-embedding` mà máy kiểm chứng chỉ có ~7,7 GiB RAM cho Docker. Khi chưa có LiteLLM, task `docs_embed` của DAG `documents_to_qdrant` sẽ đỏ mỗi 5 phút (không ảnh hưởng DAG `cdc_lakehouse`). Code và test đơn vị cho luồng tài liệu (bronze/silver/contract) đã có, phần embed + upsert Qdrant thì chưa chạy thật.
+- **Phần Data:** tự kiểm CP3 số 5 và bước `docs_embed` đã chạy thật sau khi nâng Docker lên ~15,6 GiB (xem mục 5). Chưa kiểm: chất lượng truy hồi ngoài vài câu hỏi mẫu, và MCP `search_documents` gọi qua LiteLLM bằng virtual key riêng (thuộc phần Gateway/MCP). Khi LiteLLM chưa chạy, task `docs_embed` của DAG `documents_to_qdrant` sẽ đỏ mỗi 5 phút (không ảnh hưởng DAG `cdc_lakehouse`).
 - **Phần Data:** pipeline giả định mỗi topic Kafka có **1 partition** (đọc partition 0); chưa thử nhiều partition. Chưa đo độ trễ CDC dưới tải; trong lần chạy thật `cdc_delay_seconds` ghi nhận khoảng 7-52 giây tùy chu kỳ DAG 1 phút. Chưa có alert `PipelineStalled` (thuộc phần Observability) nên chưa kiểm tắt `pipeline`.
 - **Phần Data:** `RustFS` thay `MinIO` chưa được thử với Langfuse (event upload S3); cần kiểm khi dựng profile `observability`.
 
