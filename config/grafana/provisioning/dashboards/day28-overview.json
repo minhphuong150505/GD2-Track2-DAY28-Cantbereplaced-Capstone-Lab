@@ -1,0 +1,21 @@
+{
+  "uid": "day28-overview",
+  "title": "Capstone Day 28 · Platform Overview",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "10s",
+  "panels": [
+    {"id": 1, "type": "stat", "title": "Targets Up (10/10)", "gridPos": {"x": 0, "y": 0, "w": 6, "h": 4}, "targets": [{"expr": "sum(up)"}]},
+    {"id": 2, "type": "stat", "title": "Gold Version", "gridPos": {"x": 6, "y": 0, "w": 6, "h": 4}, "targets": [{"expr": "day28_pipeline_gold_version"}]},
+    {"id": 3, "type": "stat", "title": "Agent Availability (1h)", "gridPos": {"x": 12, "y": 0, "w": 6, "h": 4}, "targets": [{"expr": "day28:agent_availability_1h"}]},
+    {"id": 4, "type": "stat", "title": "LLM Spend (USD)", "gridPos": {"x": 18, "y": 0, "w": 6, "h": 4}, "targets": [{"expr": "sum(litellm_spend_metric)"}]},
+    {"id": 5, "type": "timeseries", "title": "Agent Chat Latency p95 (s)", "gridPos": {"x": 0, "y": 4, "w": 12, "h": 6}, "targets": [{"expr": "day28:agent_latency_p95_5m"}]},
+    {"id": 6, "type": "timeseries", "title": "LiteLLM Request Latency p95 (s)", "gridPos": {"x": 12, "y": 4, "w": 12, "h": 6}, "targets": [{"expr": "histogram_quantile(0.95, sum(rate(litellm_request_total_latency_metric_bucket[5m])) by (le))"}]},
+    {"id": 7, "type": "timeseries", "title": "LLM Tokens (Input / Output)", "gridPos": {"x": 0, "y": 10, "w": 12, "h": 6}, "targets": [{"expr": "sum(rate(litellm_input_tokens_metric[5m]))"}, {"expr": "sum(rate(litellm_output_tokens_metric[5m]))"}]},
+    {"id": 8, "type": "timeseries", "title": "MCP Tool Calls by Tool", "gridPos": {"x": 12, "y": 10, "w": 12, "h": 6}, "targets": [{"expr": "sum(rate(day28_mcp_data_calls_total[5m])) by (tool)"}, {"expr": "sum(rate(day28_mcp_knowledge_calls_total[5m])) by (tool)"}, {"expr": "sum(rate(day28_mcp_actions_calls_total[5m])) by (tool)"}]},
+    {"id": 9, "type": "timeseries", "title": "Denied Tool Calls by Role", "gridPos": {"x": 0, "y": 16, "w": 8, "h": 6}, "targets": [{"expr": "sum(increase(day28_agent_tool_denied_total[15m])) by (tool, role)"}]},
+    {"id": 10, "type": "timeseries", "title": "CDC Delay (seconds)", "gridPos": {"x": 8, "y": 16, "w": 8, "h": 6}, "targets": [{"expr": "day28_pipeline_cdc_delay_seconds"}]},
+    {"id": 11, "type": "timeseries", "title": "Sandbox Runs by Outcome", "gridPos": {"x": 16, "y": 16, "w": 8, "h": 6}, "targets": [{"expr": "sum(increase(day28_sandbox_runs_total[15m])) by (outcome)"}]},
+    {"id": 12, "type": "timeseries", "title": "A2A Research Tasks & Pipeline Steps", "gridPos": {"x": 0, "y": 22, "w": 24, "h": 6}, "targets": [{"expr": "sum(increase(day28_a2a_tasks_total[15m])) by (outcome)"}, {"expr": "sum(increase(day28_pipeline_steps_total[15m])) by (step, outcome)"}]}
+  ]
+}

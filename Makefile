@@ -58,10 +58,13 @@ verify:
 PYTEST := $(shell if [ -x .venv/bin/pytest ]; then echo .venv/bin/pytest; else echo pytest; fi)
 
 test-unit:
-	@echo "[test-unit] Running unit tests for sandbox-runner..."
+	@echo "[test-unit] Running unit tests for all services..."
 	$(PYTEST) -q services/sandbox-runner/tests
-	@echo "[test-unit] Running unit tests for agent-api..."
 	$(PYTEST) -q services/agent-api/tests
+	$(PYTEST) -q services/mcp-data/tests
+	$(PYTEST) -q services/mcp-knowledge/tests
+	$(PYTEST) -q services/mcp-actions/tests
+	$(PYTEST) -q services/research-agent/tests
 
 check: test-unit
 	@echo "[check] Validating docker-compose.yml..."
